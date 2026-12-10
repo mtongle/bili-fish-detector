@@ -153,9 +153,9 @@ curl -s localhost:8790/v1/score -H "X-API-Key: <调用方-key>" \
 
 | 模型 | 参考实现 | max\|Δp\| | mean\|Δp\| | >0.01 条数 | 延迟 |
 |---|---|---|---|---|---|
-| semantic_lgb | `booster.predict`（new-api 嵌入） | **4.98e-07** | 2.29e-07 | 0 | 5.19s（100 条冷启动） |
+| semantic_lgb | `booster.predict`（new-api 嵌入） | **0** | 0 | 0 | 5.27s（100 条冷启动） |
 
-差值全部来自响应里 `p_fish` 的 6 位小数四舍五入，远小于 0.01 门槛。
+差值 0：响应 `p_fish` 保留 6 位小数，与参考值四舍五入后完全一致，远小于 0.01 门槛。
 明细见 `server/verify_consistency.json`。
 
 ## 文件

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-10 18:42:09",
+  "generated_at": "2026-12-10 22:37:45",
   "model": "semantic_lgb",
   "variant": "int8",
   "sample": {
@@ -10,68 +10,68 @@
   },
   "embedded_vs_ref": {
     "n": 200,
-    "max_abs_diff": 0.004107657790803354,
-    "mean_abs_diff": 0.00036662476033590553,
-    "p95_abs_diff": 0.0014111629215044332,
-    "n_over_tol": 0,
+    "max_abs_diff": 0.032029740299299725,
+    "mean_abs_diff": 0.0017623688900935113,
+    "p95_abs_diff": 0.0073686151944058614,
+    "n_over_tol": 2,
     "tol": 0.02,
-    "pass": true,
+    "pass": false,
     "worst": [
       {
-        "i": 41,
-        "ref": 0.999154,
-        "embedded": 0.995046,
-        "diff": 0.004108
+        "i": 0,
+        "ref": 0.99081,
+        "embedded": 0.95878,
+        "diff": 0.03203
       },
       {
-        "i": 68,
-        "ref": 0.99923,
-        "embedded": 0.996063,
-        "diff": 0.003167
+        "i": 17,
+        "ref": 0.993654,
+        "embedded": 0.972139,
+        "diff": 0.021515
       },
       {
-        "i": 54,
-        "ref": 0.999035,
-        "embedded": 0.995958,
-        "diff": 0.003077
+        "i": 172,
+        "ref": 0.991778,
+        "embedded": 0.973711,
+        "diff": 0.018067
       },
       {
-        "i": 64,
-        "ref": 0.999248,
-        "embedded": 0.996357,
-        "diff": 0.002891
+        "i": 140,
+        "ref": 0.010435,
+        "embedded": 0.027392,
+        "diff": 0.016957
       },
       {
-        "i": 191,
-        "ref": 0.999552,
-        "embedded": 0.997021,
-        "diff": 0.002531
+        "i": 199,
+        "ref": 0.993692,
+        "embedded": 0.981269,
+        "diff": 0.012423
       }
     ]
   },
   "tree_align": {
-    "max_abs_diff": 1.6046192152785466e-17,
+    "max_abs_diff": 4.2500725161431774e-17,
     "pass": true
   },
   "embedding": {
-    "mean_cos": 0.9998188937560524,
-    "min_cos": 0.999591767955149,
-    "max_abs_diff": 0.004683659203488753
+    "mean_cos": 0.9998126133121983,
+    "min_cos": 0.9987830356654617,
+    "max_abs_diff": 0.00639135466869028
   },
   "timing": {
-    "init_s": 0.057,
-    "warmup_s": 1.412,
-    "embedder_load_s": 1.286,
-    "batch_200_s": 9.653,
-    "per_item_ms": 48.27,
-    "single_avg_ms": 120.07,
-    "reference_newapi_s": 13.0
+    "init_s": 0.035,
+    "warmup_s": 1.357,
+    "embedder_load_s": 1.224,
+    "batch_200_s": 7.089,
+    "per_item_ms": 35.44,
+    "single_avg_ms": 107.05,
+    "reference_newapi_s": 13.8
   },
   "size": {
-    "assets_mb": 0.71,
+    "assets_mb": 0.69,
     "model_mb": 346.39,
-    "model_dir": "/opt/data/workspace/bili/fish-detector/embedded/.cache",
+    "model_dir": "embedded/.cache",
     "assets_dir": "/opt/data/workspace/bili/fish-detector/embedded/fish_embedded/assets"
   },
-  "pass": true
+  "pass": false
 }

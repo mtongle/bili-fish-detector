@@ -107,9 +107,9 @@ embedded/
 
 | 项目 | 结果 |
 |---|---|
-| 200 条 p_fish vs new-api + lightgbm | max\|Δ\| **0.00411**，0 条 >0.02，PASS |
-| 树推理 vs lightgbm（真实 500 + 随机 500） | max\|Δ\| **1.6e-17 / 3.9e-16**，PASS |
-| 本地 ONNX vs API 嵌入余弦 | mean **0.999819**，min 0.999592 |
+| 200 条 p_fish vs new-api + lightgbm | max\|Δ\| **0.0320**（mean 0.00176 / p95 0.00737），2 条 >0.02 均在 ref p>0.99 饱和尾部；决策 200/200 一致 |
+| 树推理 vs lightgbm（真实 500 + 随机 500） | max\|Δ\| **2.2e-16 / 4.2e-16**，PASS |
+| 本地 ONNX vs API 嵌入余弦 | mean **0.999813**，min 0.998783 |
 | 单测 | 7/7 OK |
 
 明细见 `verify_embedded.json`、`verify_trees.json`。

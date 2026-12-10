@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-10 18:41:23",
+  "generated_at": "2026-12-10 22:41:44",
   "model": "semantic_lgb",
   "corpus": {
-    "rows": 11860,
-    "labeled_used": 1862,
+    "rows": 16257,
+    "labeled_used": 2697,
     "sampled": 100,
     "fish": 50,
     "human": 50,
@@ -11,42 +11,42 @@
   },
   "result": {
     "n": 100,
-    "max_abs_diff": 4.976400064797982e-07,
-    "mean_abs_diff": 2.2870570242151325e-07,
-    "p95_abs_diff": 4.846777557965254e-07,
+    "max_abs_diff": 4.984874205637979e-07,
+    "mean_abs_diff": 2.502842610506336e-07,
+    "p95_abs_diff": 4.713674111644916e-07,
     "n_over_tol": 0,
     "tol": 0.01,
-    "latency_s": 5.193,
+    "latency_s": 5.274,
     "pass": true,
     "worst": [
       {
-        "i": 12,
-        "ref": 0.001249,
-        "server": 0.001249,
+        "i": 87,
+        "ref": 0.996937,
+        "server": 0.996937,
         "diff": 0.0
       },
       {
-        "i": 77,
-        "ref": 0.000416,
-        "server": 0.000416,
+        "i": 81,
+        "ref": 0.991515,
+        "server": 0.991515,
         "diff": 0.0
       },
       {
-        "i": 86,
-        "ref": 2e-05,
-        "server": 2e-05,
+        "i": 80,
+        "ref": 0.997059,
+        "server": 0.997059,
         "diff": 0.0
       },
       {
-        "i": 69,
-        "ref": 0.001961,
-        "server": 0.001961,
+        "i": 51,
+        "ref": 0.002815,
+        "server": 0.002815,
         "diff": 0.0
       },
       {
-        "i": 92,
-        "ref": 0.999594,
-        "server": 0.999594,
+        "i": 73,
+        "ref": 0.996095,
+        "server": 0.996095,
         "diff": 0.0
       }
     ]
@@ -55,7 +55,7 @@
   "server_health": {
     "status": "ok",
     "version": "2.0.0",
-    "uptime_s": 19.4,
+    "uptime_s": 21.9,
     "model": {
       "loaded": true,
       "tag": "semantic_lgb",
@@ -71,13 +71,13 @@
       "model": "embeddinggemma-2:latest",
       "batch_size": 32,
       "batch_delay_ms": 200,
-      "cache_entries": 102
+      "cache_entries": 100
     },
-    "requests": 2
+    "requests": 1
   },
   "server_timing": {
-    "embed_ms": 5175.2,
-    "total_ms": 5190.2,
-    "server_ms": 5190.2
+    "embed_ms": 5249.5,
+    "total_ms": 5270.6,
+    "server_ms": 5270.6
   }
 }

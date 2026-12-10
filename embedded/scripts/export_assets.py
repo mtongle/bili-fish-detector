@@ -36,6 +36,47 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def export_trees(booster, n_features: int) -> dict:
+    """把 lightgbm Booster dump 成 fish-lgb-trees-v1（前序展平，节点内 left/right 为树内下标）。
+
+    节点 = [feature, threshold, left, right, default_left, value]；叶子 feature=-1。
+    推理 = sigmoid(叶值求和)，与 trees.TreeEnsemble 完全对应。
+    """
+    dump = booster.dump_model()
+    trees = []
+    max_depth = 0
+    for t in dump["tree_info"]:
+        nodes: list[list] = []
+        depth_max = [0]
+
+        def walk(node: dict, depth: int) -> int:
+            idx = len(nodes)
+            nodes.append([])  # 占位，保持前序
+            is_leaf = "leaf_value" in node and "split_index" not in node
+            if is_leaf:
+                nodes[idx] = [-1, 0.0, 0, 0, 1, float(node["leaf_value"])]
+                depth_max[0] = max(depth_max[0], depth)
+                return idx
+            left = walk(node["left_child"], depth + 1)
+            right = walk(node["right_child"], depth + 1)
+            nodes[idx] = [int(node["split_feature"]), float(node["threshold"]),
+                          left, right, 1 if node.get("default_left") else 0, 0.0]
+            return idx
+
+        walk(t["tree_structure"], 0)
+        trees.append({"root": 0, "nodes": nodes})
+        max_depth = max(max_depth, depth_max[0])
+    return {
+        "format": "fish-lgb-trees-v1",
+        "objective": "binary",
+        "sigmoid": 1.0,
+        "n_features": int(n_features),
+        "n_trees": len(trees),
+        "max_depth": int(max_depth),
+        "trees": trees,
+    }
+
+
 def main() -> None:
     if not CANONICAL.exists():
         raise SystemExit(f"缺少部署 bundle：{CANONICAL}（先跑 ml/train_semantic_prod.py）")

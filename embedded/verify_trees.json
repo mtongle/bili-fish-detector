@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-10 18:40:44",
+  "generated_at": "2026-12-10 22:37:09",
   "model": "semantic_lgb",
   "trees": 300,
   "max_depth": 14,
@@ -9,13 +9,13 @@
       "n": 500,
       "max_abs_diff": 2.220446049250313e-16,
       "pass": true,
-      "numpy_ms": 62.2
+      "numpy_ms": 66.2
     },
     "random": {
       "n": 500,
-      "max_abs_diff": 3.885780586188048e-16,
+      "max_abs_diff": 4.163336342344337e-16,
       "pass": true,
-      "numpy_ms": 55.7
+      "numpy_ms": 55.1
     }
   },
   "pass": true
