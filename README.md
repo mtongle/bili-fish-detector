@@ -121,7 +121,7 @@ fish-detector/
 | 树 JSON vs lightgbm（2,697 真实向量 + 512 随机） | max\|Δ\| 3.9e-16，PASS（<1e-6） |
 | scorer CLI 单条 | 0.005755（示例评论） |
 | scorer CLI 批量 3 条 | 0.005755 / 0.997890 / 0.988720 |
-| server `/v1/score` 100 条 vs 训练侧直算 | max\|Δ\| 0，0 条 >0.01，PASS |
+| server `/v1/score` 100 条 vs 训练侧直算 | max\|Δ\| 4.98e-07，0 条 >0.01，PASS |
 | embedded 200 条 vs new-api + lightgbm | max\|Δ\| 0.0320，**2 条 >0.02**（均 ref p>0.99 饱和尾部），决策 200/200 一致 |
 | embedded 树对齐 | max\|Δ\| 4.3e-17，PASS |
 
