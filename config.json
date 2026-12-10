@@ -1,0 +1,8 @@
+{
+  "api_base": "http://new-api:3000/v1",
+  "embedding_model": "embeddinggemma-2:latest",
+  "embedding_batch_size": 32,
+  "timeout_s": 120,
+  "model_path": "model/fusion.joblib",
+  "veto_rules_path": "model/veto_rules.json"
+}

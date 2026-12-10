@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.emb-api-key
+config.local.json
+*.local.json
