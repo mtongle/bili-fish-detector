@@ -17,12 +17,14 @@ import numpy as np
 
 EMB = Path(__file__).resolve().parents[1]
 ROOT = EMB.parent
+ML = ROOT.parent / "ml"
 sys.path.insert(0, str(EMB))
 
 from fish_embedded import Scorer, TreeEnsemble  # noqa: E402
 from fish_embedded.embedder import files_ok, model_dir_candidates  # noqa: E402
 
 ASSETS = EMB / "fish_embedded" / "assets"
+BUNDLE = ASSETS / "semantic_lgb.json"
 
 
 def _model_dir():
@@ -32,38 +34,47 @@ def _model_dir():
     return None
 
 
-class TestVendorSync(unittest.TestCase):
-    def test_tone_features_identical(self):
-        src = (ROOT / "tone_features.py").read_bytes()
-        dst = (EMB / "fish_embedded" / "_vendor" / "tone_features.py").read_bytes()
-        self.assertEqual(hashlib.sha256(src).hexdigest(), hashlib.sha256(dst).hexdigest(),
-                         "tone_features.py 副本与主包不一致，跑 scripts/sync_vendor.py")
+class TestAssetSync(unittest.TestCase):
+    def test_asset_is_canonical_bundle(self):
+        src = ROOT / "model" / "semantic_lgb.json"
+        dst = BUNDLE
+        self.assertEqual(
+            hashlib.sha256(src.read_bytes()).hexdigest(),
+            hashlib.sha256(dst.read_bytes()).hexdigest(),
+            "内嵌资产与 model/semantic_lgb.json 不一致，跑 scripts/export_assets.py",
+        )
 
-    def test_bagu_identical(self):
-        for name in ("bagu.py", "wordlist.json"):
-            src = (ROOT / "vendor" / name).read_bytes()
-            dst = (EMB / "fish_embedded" / "_vendor" / "vendor" / name).read_bytes()
-            self.assertEqual(hashlib.sha256(src).hexdigest(), hashlib.sha256(dst).hexdigest(),
-                             f"vendor/{name} 副本与主包不一致")
+    def test_bundle_meta(self):
+        import json
+
+        d = json.loads(BUNDLE.read_text(encoding="utf-8"))
+        self.assertEqual(d["format"], "fish-lgb-trees-v1")
+        self.assertEqual(d["objective"], "binary")
+        self.assertEqual(d["n_features"], 768)
+        self.assertEqual(d["meta"]["dim"], 768)
+        self.assertEqual(d["meta"]["emb_convention"], "gemma_bare")
+        self.assertIn("thresholds", d)
 
 
 class TestTrees(unittest.TestCase):
     def test_against_lightgbm(self):
+        ref = ML / "model.semantic_lgb.joblib"
+        if not ref.exists():
+            self.skipTest("缺少 ml/model.semantic_lgb.joblib")
         try:
             import joblib
+            import lightgbm  # noqa: F401
         except ImportError:
             self.skipTest("未安装 joblib/lightgbm")
+        bundle = joblib.load(ref)
+        ens = TreeEnsemble.from_json(BUNDLE)
         rng = np.random.default_rng(0)
-        for tag, path in (("806", ROOT / "model" / "fusion806.joblib"),
-                          ("807", ROOT / "model" / "fusion.joblib")):
-            bundle = joblib.load(path)
-            ens = TreeEnsemble.from_json(ASSETS / f"trees_{tag}.json")
-            X = rng.normal(size=(64, ens.n_features))
-            diff = np.abs(ens.predict(X) - bundle["clf"].predict(X)).max()
-            self.assertLess(float(diff), 1e-6, f"{tag} 树推理偏差 {diff}")
+        X = rng.normal(size=(64, ens.n_features))
+        diff = np.abs(ens.predict(X) - bundle["booster"].predict(X)).max()
+        self.assertLess(float(diff), 1e-6, f"树推理偏差 {diff}")
 
     def test_shape_check(self):
-        ens = TreeEnsemble.from_json(ASSETS / "trees_806.json")
+        ens = TreeEnsemble.from_json(BUNDLE)
         with self.assertRaises(ValueError):
             ens.predict(np.zeros((2, 3)))
 
@@ -79,21 +90,14 @@ class TestScorer(unittest.TestCase):
     def test_protocol(self):
         out = self.scorer.score([{"id": "x", "text": "这个视频真好看，学到了很多", "level": 5}])
         self.assertEqual(set(out["results"][0]), {"id", "p_fish", "model"})
-        self.assertEqual(out["results"][0]["model"], "806")
+        self.assertEqual(out["results"][0]["model"], "semantic_lgb")
         self.assertTrue(0.0 <= out["results"][0]["p_fish"] <= 1.0)
+        self.assertEqual(out["warnings"], [])
 
-    def test_use_level(self):
-        rows = [{"id": "1", "text": "本鲸来啦（摇尾巴）", "level": 2},
-                {"id": "2", "text": "本鲸来啦（摇尾巴）"}]
-        out = self.scorer.score(rows, use_level=True)
-        self.assertEqual({r["model"] for r in out["results"]}, {"807"})
-        self.assertEqual(len(out["warnings"]), 1)
-        self.assertIn("缺少 level", out["warnings"][0])
-
-    def test_level_ignored_in_806(self):
-        a = self.scorer.score([{"id": "1", "text": "测试评论", "level": 6}])["results"][0]["p_fish"]
-        b = self.scorer.score([{"id": "1", "text": "测试评论", "level": 1}])["results"][0]["p_fish"]
-        self.assertEqual(a, b)
+    def test_level_ignored(self):
+        a = self.scorer.score([{"id": "1", "text": "测试评论", "level": 6}])
+        b = self.scorer.score([{"id": "1", "text": "测试评论", "level": 1}])
+        self.assertEqual(a["results"][0]["p_fish"], b["results"][0]["p_fish"])
 
     def test_no_lightgbm_at_runtime(self):
         self.assertNotIn("lightgbm", sys.modules)

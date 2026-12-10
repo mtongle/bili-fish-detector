@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""把 joblib 里的 LGB booster + scaler 导出成内嵌包可直接吃的资产。
+"""把纯语义生产 bundle 同步进内嵌包，并做树推理对齐校验。
 
-产物（embedded/fish_embedded/assets/）：
-  trees_806.json / trees_807.json   紧凑树结构（纯 numpy 推理用）
-  scalers.npz                       e_mean/e_scale/t_mean/t_scale（806 & 807）
-  meta_806.json / meta_807.json     维度、特征名、阈值
-  veto_rules.json                   veto 规则副本
+源（canonical）：fish-detector/model/semantic_lgb.json
+  —— 由 ml/train_semantic_prod.py 生成（树 JSON + 特征元数据 + 阈值元数据）
+参考：ml/model.semantic_lgb.joblib（lightgbm booster，只用于验收，不随包分发）
+产物：embedded/fish_embedded/assets/semantic_lgb.json（逐字节副本）
 
 用法：
   python embedded/scripts/export_assets.py
@@ -14,132 +13,60 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
+import sys
 from pathlib import Path
 
-import joblib
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
 EMB = HERE.parent
 ROOT = EMB.parent
 ASSETS = EMB / "fish_embedded" / "assets"
+CANONICAL = ROOT / "model" / "semantic_lgb.json"
+REF_BUNDLE = ROOT.parent / "ml" / "model.semantic_lgb.joblib"
 
-MODELS = {
-    "806": ROOT / "model" / "fusion806.joblib",
-    "807": ROOT / "model" / "fusion.joblib",
-}
-
-
-def flatten_tree(node: dict) -> list[list]:
-    """前序展平一棵树，返回 [[feature, threshold, left, right, default_left, value], ...]。"""
-    nodes: list[list] = []
-
-    def add(n: dict) -> int:
-        idx = len(nodes)
-        nodes.append([-1, 0.0, idx, idx, 0, 0.0])
-        if "split_feature" in n:
-            nodes[idx][0] = int(n["split_feature"])
-            nodes[idx][1] = float(n["threshold"])
-            nodes[idx][4] = 1 if n.get("default_left") else 0
-            li = add(n["left_child"])
-            ri = add(n["right_child"])
-            nodes[idx][2] = li
-            nodes[idx][3] = ri
-        else:
-            nodes[idx][5] = float(n["leaf_value"])
-        return idx
-
-    add(node)
-    return nodes
+sys.path.insert(0, str(EMB))
+from fish_embedded.trees import TreeEnsemble  # noqa: E402
 
 
-def export_trees(booster, n_features: int) -> dict:
-    d = booster.dump_model()
-    if isinstance(d, str):
-        d = json.loads(d)
-    trees = []
-    max_depth = 0
-    for t in d["tree_info"]:
-        if t.get("num_cat"):
-            raise SystemExit("存在 categorical split，当前实现不支持")
-        nodes = flatten_tree(t["tree_structure"])
-
-        def depth(n):
-            if "split_feature" not in n:
-                return 1
-            return 1 + max(depth(n["left_child"]), depth(n["right_child"]))
-
-        max_depth = max(max_depth, depth(t["tree_structure"]))
-        trees.append({"root": 0, "nodes": nodes})
-    obj = str(d.get("objective") or "")
-    if not obj.startswith("binary"):
-        raise SystemExit(f"只支持 binary objective，实际 {obj}")
-    return {
-        "format": "fish-lgb-trees-v1",
-        "objective": "binary",
-        "sigmoid": 1.0,
-        "n_features": n_features,
-        "n_trees": len(trees),
-        "max_depth": max_depth,
-        "trees": trees,
-    }
-
-
-def scaler_arrays(bundle: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    if "scaler_e_mean" in bundle:
-        return (np.asarray(bundle["scaler_e_mean"], dtype=np.float64),
-                np.asarray(bundle["scaler_e_scale"], dtype=np.float64),
-                np.asarray(bundle["scaler_t_mean"], dtype=np.float64),
-                np.asarray(bundle["scaler_t_scale"], dtype=np.float64))
-    se, st = bundle["scaler_e"], bundle["scaler_t"]
-    return (np.asarray(se.mean_, dtype=np.float64), np.asarray(se.scale_, dtype=np.float64),
-            np.asarray(st.mean_, dtype=np.float64), np.asarray(st.scale_, dtype=np.float64))
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def main() -> None:
+    if not CANONICAL.exists():
+        raise SystemExit(f"缺少部署 bundle：{CANONICAL}（先跑 ml/train_semantic_prod.py）")
+    bundle = json.loads(CANONICAL.read_text(encoding="utf-8"))
+    ens = TreeEnsemble.from_dict(bundle)
+    meta = bundle.get("meta") or {}
+    if ens.n_features != 768:
+        raise SystemExit(f"树维度 {ens.n_features} != 768")
+    if int(meta.get("dim", 0)) != 768:
+        raise SystemExit(f"meta dim {meta.get('dim')} != 768")
+    print(f"bundle: {CANONICAL.name} {CANONICAL.stat().st_size/1e6:.2f} MB, "
+          f"trees={ens.n_trees} depth={ens.max_depth} nodes={len(ens.feature)}")
+
+    # 与 lightgbm booster 对齐（随机输入即可验证树导出的数值一致性）
+    if REF_BUNDLE.exists():
+        import joblib
+
+        booster = joblib.load(REF_BUNDLE)["booster"]
+        rng = np.random.default_rng(0)
+        X = rng.normal(size=(128, 768)).astype(np.float64)
+        d = float(np.abs(ens.predict(X) - booster.predict(X)).max())
+        print(f"对齐 lightgbm：max|Δ| {d:.3e} {'PASS' if d < 1e-6 else 'FAIL'}")
+        if d >= 1e-6:
+            raise SystemExit("树导出与 lightgbm 不一致")
+    else:
+        print(f"警告：缺少参考 booster {REF_BUNDLE}，跳过 lightgbm 对齐")
+
     ASSETS.mkdir(parents=True, exist_ok=True)
-    scalers = {}
-    for tag, path in MODELS.items():
-        if not path.exists():
-            raise SystemExit(f"缺少模型：{path}")
-        bundle = joblib.load(path)
-        tree_json = export_trees(bundle["clf"], int(bundle["dim"]))
-        out = ASSETS / f"trees_{tag}.json"
-        out.write_text(json.dumps(tree_json, ensure_ascii=False, separators=(",", ":")),
-                       encoding="utf-8")
-        e_mean, e_scale, t_mean, t_scale = scaler_arrays(bundle)
-        scalers[f"e_mean_{tag}"] = e_mean
-        scalers[f"e_scale_{tag}"] = e_scale
-        scalers[f"t_mean_{tag}"] = t_mean
-        scalers[f"t_scale_{tag}"] = t_scale
-        meta = {
-            "tag": tag,
-            "dim": int(bundle["dim"]),
-            "n_tone": len(bundle["tone_names"]),
-            "n_emb": int(bundle["n_emb"]),
-            "tone_names": list(bundle["tone_names"]),
-            "extra_names": list(bundle.get("extra_names") or []),
-            "emb_convention": bundle.get("emb_convention", "gemma_bare"),
-            "emb_model": bundle.get("emb_model"),
-            "max_body_chars": int(bundle.get("max_body_chars", 600)),
-            "threshold_recommended": bundle.get("threshold_recommended"),
-            "n_trees": tree_json["n_trees"],
-            "max_depth": tree_json["max_depth"],
-        }
-        (ASSETS / f"meta_{tag}.json").write_text(
-            json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"{tag}: {out.name} {out.stat().st_size/1e6:.2f} MB, "
-              f"trees={tree_json['n_trees']} depth={tree_json['max_depth']} dim={bundle['dim']}")
-
-    np.savez_compressed(ASSETS / "scalers.npz", **scalers)
-    print(f"scalers.npz {np.load(ASSETS / 'scalers.npz').files.__len__()} arrays "
-          f"{(ASSETS / 'scalers.npz').stat().st_size/1024:.1f} KB")
-
-    veto_src = ROOT / "model" / "veto_rules.json"
-    shutil.copyfile(veto_src, ASSETS / "veto_rules.json")
-    print(f"veto_rules.json <- {veto_src}")
+    dst = ASSETS / "semantic_lgb.json"
+    shutil.copyfile(CANONICAL, dst)
+    print(f"已同步 {dst.relative_to(ROOT)}  sha256={sha256(dst)[:16]}…")
 
 
 if __name__ == "__main__":

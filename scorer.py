@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-大肥鱼评论打分器（独立部署包）。
+"""大肥鱼评论打分器（独立部署包 · 纯语义模型）。
 
-输入：单条评论 JSON，或 JSONL 批量（字段同 corpus 行）。
+输入：单条评论 JSON，或 JSONL 批量（至少需要 text 字段）。
 输出：{"id": ..., "p_fish": ...}，只输出概率，不做判鱼/折叠/放行建议。
 
-内部：gemma_bare 768 维向量 + tone 38 维特征 → fusion std+LGB → p；
-可选账号 veto 规则（model/veto_rules.json）触发时把 p 乘以系数。
+内部：gemma_bare 768 维评论向量（new-api /embeddings）→ LightGBM 树（纯 numpy）→ p。
+默认生产头 `model/semantic_lgb.json`（LGB 31/300）；可选 `--head svc` 使用
+校准 SVC C=2 高精度头 `model/semantic_svc.joblib`（需 scikit-learn）。
+无 tone / acc_level / 昵称 / bagu / veto。
+
 API key 从环境变量 FISH_EMB_KEY 或 ~/.emb-api-key 读取，绝不写进包内。
 """
 
@@ -25,28 +27,13 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
 
-import joblib  # noqa: E402
-import tone_features as TF  # noqa: E402
-
-DEFAULTS = {
-    "id": None,
-    "text": "",
-    "uname": "",
-    "sign": "",
-    "level": 0,
-    "verify": None,
-    "vip": 0,
-    "isReply": False,
-    "like": 0,
-    "ctime": 0,
-    "video_title": "",
-    "parent_text": "",
-    "parent_uname": "",
-    "src": "",
-    "hint": {},
-}
+# 树推理复用 embedded 包的实现；未安装 fish_embedded 时用包内 embedded/ 目录。
+try:
+    from fish_embedded.trees import TreeEnsemble
+except ImportError:  # pragma: no cover - 开发态仓库布局
+    sys.path.insert(0, str(HERE / "embedded"))
+    from fish_embedded.trees import TreeEnsemble
 
 
 # --------------------------------------------------------------------------
@@ -57,7 +44,8 @@ def load_config(path: str) -> dict:
     cfg = json.loads(p.read_text(encoding="utf-8"))
     base = p.parent
     cfg["_model_path"] = str((base / cfg["model_path"]).resolve())
-    cfg["_veto_path"] = str((base / cfg["veto_rules_path"]).resolve())
+    if cfg.get("svc_model_path"):
+        cfg["_svc_model_path"] = str((base / cfg["svc_model_path"]).resolve())
     return cfg
 
 
@@ -80,16 +68,10 @@ def read_api_key() -> str:
 # 输入
 # --------------------------------------------------------------------------
 def normalize_row(row: dict) -> dict:
-    out = dict(DEFAULTS)
+    out = {"id": None, "text": ""}
     if isinstance(row, dict):
         out.update(row)
     out["text"] = str(out.get("text") or "")
-    out["uname"] = str(out.get("uname") or "")
-    out["video_title"] = str(out.get("video_title") or "")
-    out["parent_text"] = str(out.get("parent_text") or "")
-    out["parent_uname"] = str(out.get("parent_uname") or "")
-    if not isinstance(out.get("hint"), dict):
-        out["hint"] = {}
     return out
 
 
@@ -150,53 +132,61 @@ def l2_normalize(arr: np.ndarray) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------
+# 模型头
+# --------------------------------------------------------------------------
+class LgbHead:
+    """纯语义 LGB：bundle = 树 JSON + 特征/阈值元数据。"""
+
+    def __init__(self, path: str):
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        self.trees = TreeEnsemble.from_dict(d)
+        self.meta = dict(d.get("meta") or {})
+        self.thresholds = dict(d.get("thresholds") or {})
+        if self.trees.n_features != 768:
+            raise SystemExit(f"树维度 {self.trees.n_features} != 768")
+        self.max_body_chars = int(self.meta.get("max_body_chars", 600))
+        self.tag = "semantic_lgb"
+
+    def predict(self, E: np.ndarray) -> np.ndarray:
+        return self.trees.predict(E)
+
+
+class SvcHead:
+    """校准 SVC C=2 备份头（可选，需要 scikit-learn + joblib）。"""
+
+    def __init__(self, path: str):
+        import joblib
+
+        b = joblib.load(path)
+        if b.get("dim") != 768:
+            raise SystemExit(f"SVC bundle 维度 {b.get('dim')} != 768")
+        self.clf = b["clf"]
+        self.meta = {"emb_model": b.get("emb_model") or "",
+                     "max_body_chars": int(b.get("max_body_chars", 600))}
+        self.thresholds = {}
+        self.max_body_chars = int(self.meta["max_body_chars"])
+        self.tag = "semantic_svc"
+
+    def predict(self, E: np.ndarray) -> np.ndarray:
+        return np.asarray(self.clf.predict_proba(E)[:, 1], dtype=np.float64)
+
+
+def load_head(cfg: dict, head: str):
+    if head == "svc":
+        if not cfg.get("_svc_model_path"):
+            raise SystemExit("config 缺少 svc_model_path")
+        return SvcHead(cfg["_svc_model_path"])
+    if head != "lgb":
+        raise SystemExit(f"未知 head：{head}（可选 lgb / svc）")
+    return LgbHead(cfg["_model_path"])
+
+
+# --------------------------------------------------------------------------
 # 打分
 # --------------------------------------------------------------------------
-def render_text(row: dict, bundle: dict) -> str:
-    conv = bundle.get("emb_convention", "gemma_bare")
-    if conv != "gemma_bare":
-        raise SystemExit(f"本包只支持 gemma_bare 约定，bundle 是 {conv}")
-    return row["text"][: int(bundle.get("max_body_chars", 600))]
-
-
-def tone_vector(row: dict, names: list[str], extra_names: tuple[str, ...] = ()) -> np.ndarray:
-    feats = TF.extract(row)
-    all_names = list(names) + list(extra_names)
-    missing = [n for n in all_names if n not in feats]
-    if missing:
-        raise RuntimeError(f"tone 特征缺失：{missing[:5]}")
-    return np.asarray([feats[n] for n in all_names], dtype=np.float64)
-
-
-def apply_veto(p: np.ndarray, rows: list[dict], veto: dict) -> np.ndarray:
-    if not veto.get("enabled") or not veto.get("selected_rule"):
-        return p
-    rule = veto.get("rules", {}).get(veto["selected_rule"])
-    if not rule or not rule.get("enabled", True):
-        return p
-    trigger = float(rule["trigger_p"])
-    level_min = int(rule.get("acc_level_min", 0))
-    name_len_min = int(rule.get("name_len_min", 0))
-    name_all_zero = list(rule.get("name_all_zero", []))
-    mult = float(rule.get("veto_multiplier", 1.0))
-    out = p.copy()
-    for i, row in enumerate(rows):
-        if out[i] < trigger:
-            continue
-        f = TF.extract(row)
-        if int(f.get("acc_level", 0)) < level_min:
-            continue
-        if int(f.get("name_len", 0)) < name_len_min:
-            continue
-        if any(int(f.get(k, 0)) != 0 for k in name_all_zero):
-            continue
-        out[i] = out[i] * mult
-    return out
-
-
-def predict(rows: list[dict], cfg: dict, bundle: dict, veto: dict) -> np.ndarray:
-    texts = [render_text(r, bundle) for r in rows]
-    model = cfg.get("embedding_model") or bundle["emb_model"]
+def predict(rows: list[dict], cfg: dict, head) -> np.ndarray:
+    texts = [(r.get("text") or "").strip()[: head.max_body_chars] for r in rows]
+    model = cfg.get("embedding_model") or head.meta.get("emb_model")
     bs = max(1, int(cfg.get("embedding_batch_size", 32)))
     timeout = int(cfg.get("timeout_s", 120))
     chunks: list[list[float]] = []
@@ -205,43 +195,27 @@ def predict(rows: list[dict], cfg: dict, bundle: dict, veto: dict) -> np.ndarray
         if i + bs < len(texts):
             time.sleep(0.2)
     E = l2_normalize(np.asarray(chunks, dtype=np.float64))
-
-    T = np.asarray([tone_vector(r, bundle["tone_names"],
-                                bundle.get("extra_names", ())) for r in rows],
-                   dtype=np.float64)
-    Et = (E - np.asarray(bundle["scaler_e_mean"], dtype=np.float64)) / \
-         np.asarray(bundle["scaler_e_scale"], dtype=np.float64)
-    Tt = (T - np.asarray(bundle["scaler_t_mean"], dtype=np.float64)) / \
-         np.asarray(bundle["scaler_t_scale"], dtype=np.float64)
-    X = np.hstack([Tt, Et])
-    if X.shape[1] != int(bundle["dim"]):
-        raise RuntimeError(f"输入维度 {X.shape[1]} != bundle {bundle['dim']}")
-    if bundle.get("head") != "lgb":
-        raise SystemExit(f"本包只支持 LGB 头，bundle 是 {bundle.get('head')}")
-    p = np.asarray(bundle["clf"].predict(X), dtype=np.float64)
-    return apply_veto(p, rows, veto)
+    return np.asarray(head.predict(E), dtype=np.float64)
 
 
-# --------------------------------------------------------------------------
-# main
-# --------------------------------------------------------------------------
 def main() -> None:
-    ap = argparse.ArgumentParser(description="大肥鱼评论打分器（只输出 p_fish）")
+    ap = argparse.ArgumentParser(description="大肥鱼评论打分器（纯语义，只输出 p_fish）")
     ap.add_argument("--input", default="-", help="评论 JSON / JSONL 路径；- 表示 stdin")
     ap.add_argument("--config", default=str(HERE / "config.json"))
+    ap.add_argument("--head", default=None, choices=["lgb", "svc"],
+                    help="lgb=纯语义 LGB（默认）；svc=校准 SVC 高精度头")
     ap.add_argument("--pretty", action="store_true", help="单条/数组输出时缩进")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
-    bundle = joblib.load(cfg["_model_path"])
-    veto = json.loads(Path(cfg["_veto_path"]).read_text(encoding="utf-8"))
+    head = load_head(cfg, args.head or cfg.get("head", "lgb"))
 
     if args.input == "-":
         raw = sys.stdin.read()
     else:
         raw = Path(args.input).read_text(encoding="utf-8")
     rows, mode = parse_input(raw)
-    p = predict(rows, cfg, bundle, veto)
+    p = predict(rows, cfg, head)
     out = [{"id": r.get("id"), "p_fish": round(float(x), 6)}
            for r, x in zip(rows, p)]
 

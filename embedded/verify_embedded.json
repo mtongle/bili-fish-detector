@@ -1,5 +1,6 @@
 {
-  "generated_at": "2026-12-10 15:08:59",
+  "generated_at": "2026-12-10 18:42:09",
+  "model": "semantic_lgb",
   "variant": "int8",
   "sample": {
     "n": 200,
@@ -7,105 +8,67 @@
     "human": 100,
     "seed": 7
   },
-  "model_806": {
+  "embedded_vs_ref": {
     "n": 200,
-    "max_abs_diff": 0.01346646919681985,
-    "mean_abs_diff": 0.0004080975489889727,
-    "p95_abs_diff": 0.0017024968582297184,
+    "max_abs_diff": 0.004107657790803354,
+    "mean_abs_diff": 0.00036662476033590553,
+    "p95_abs_diff": 0.0014111629215044332,
     "n_over_tol": 0,
     "tol": 0.02,
     "pass": true,
     "worst": [
       {
-        "i": 137,
-        "ref": 0.001405,
-        "embedded": 0.014871,
-        "diff": 0.013466
+        "i": 41,
+        "ref": 0.999154,
+        "embedded": 0.995046,
+        "diff": 0.004108
       },
       {
-        "i": 35,
-        "ref": 0.9994,
-        "embedded": 0.995345,
-        "diff": 0.004055
-      },
-      {
-        "i": 36,
-        "ref": 0.999373,
-        "embedded": 0.995671,
-        "diff": 0.003702
-      },
-      {
-        "i": 141,
-        "ref": 0.001073,
-        "embedded": 0.004768,
-        "diff": 0.003695
-      },
-      {
-        "i": 188,
-        "ref": 0.999335,
-        "embedded": 0.996168,
+        "i": 68,
+        "ref": 0.99923,
+        "embedded": 0.996063,
         "diff": 0.003167
-      }
-    ]
-  },
-  "model_807": {
-    "n": 200,
-    "max_abs_diff": 0.0011287737602372339,
-    "mean_abs_diff": 7.643403735906604e-05,
-    "p95_abs_diff": 0.00038513419632363316,
-    "n_over_tol": 0,
-    "tol": 0.02,
-    "pass": true,
-    "worst": [
-      {
-        "i": 24,
-        "ref": 0.999785,
-        "embedded": 0.998656,
-        "diff": 0.001129
       },
       {
-        "i": 35,
-        "ref": 0.999775,
-        "embedded": 0.998891,
-        "diff": 0.000884
-      },
-      {
-        "i": 25,
-        "ref": 0.999842,
-        "embedded": 0.998978,
-        "diff": 0.000864
-      },
-      {
-        "i": 53,
-        "ref": 0.99981,
-        "embedded": 0.999015,
-        "diff": 0.000795
+        "i": 54,
+        "ref": 0.999035,
+        "embedded": 0.995958,
+        "diff": 0.003077
       },
       {
         "i": 64,
-        "ref": 0.000393,
-        "embedded": 0.001147,
-        "diff": 0.000754
+        "ref": 0.999248,
+        "embedded": 0.996357,
+        "diff": 0.002891
+      },
+      {
+        "i": 191,
+        "ref": 0.999552,
+        "embedded": 0.997021,
+        "diff": 0.002531
       }
     ]
   },
+  "tree_align": {
+    "max_abs_diff": 1.6046192152785466e-17,
+    "pass": true
+  },
   "embedding": {
-    "mean_cos": 0.9998073072928839,
-    "min_cos": 0.9987830033022518,
-    "max_abs_diff": 0.006391490109803732
+    "mean_cos": 0.9998188937560524,
+    "min_cos": 0.999591767955149,
+    "max_abs_diff": 0.004683659203488753
   },
   "timing": {
-    "init_s": 0.061,
-    "warmup_s": 1.377,
-    "embedder_load_s": 1.244,
-    "batch_200_s_806": 9.673,
-    "batch_200_s_807": 9.57,
-    "per_item_ms_807": 47.85,
-    "single_avg_ms_807": 122.33,
-    "reference_newapi_s": 1.2
+    "init_s": 0.057,
+    "warmup_s": 1.412,
+    "embedder_load_s": 1.286,
+    "batch_200_s": 9.653,
+    "per_item_ms": 48.27,
+    "single_avg_ms": 120.07,
+    "reference_newapi_s": 13.0
   },
   "size": {
-    "assets_mb": 1.42,
+    "assets_mb": 0.71,
     "model_mb": 346.39,
     "model_dir": "/opt/data/workspace/bili/fish-detector/embedded/.cache",
     "assets_dir": "/opt/data/workspace/bili/fish-detector/embedded/fish_embedded/assets"

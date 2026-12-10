@@ -6,9 +6,7 @@
   "embedding_timeout_s": 60,
   "embedding_retries": 2,
   "embedding_cache_size": 4096,
-  "model_806": "model/fusion806.joblib",
-  "model_807": "model/fusion.joblib",
-  "veto_rules_path": "model/veto_rules.json",
+  "model_path": "model/semantic_lgb.json",
   "max_comments": 500,
   "host": "0.0.0.0",
   "port": 8790

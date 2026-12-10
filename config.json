@@ -3,6 +3,7 @@
   "embedding_model": "embeddinggemma-2:latest",
   "embedding_batch_size": 32,
   "timeout_s": 120,
-  "model_path": "model/fusion.joblib",
-  "veto_rules_path": "model/veto_rules.json"
+  "head": "lgb",
+  "model_path": "model/semantic_lgb.json",
+  "svc_model_path": "model/semantic_svc.joblib"
 }

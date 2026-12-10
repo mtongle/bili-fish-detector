@@ -36,8 +36,7 @@ class TreeEnsemble:
 
     # ------------------------------------------------------------------
     @classmethod
-    def from_json(cls, path: str | Path) -> "TreeEnsemble":
-        d = json.loads(Path(path).read_text(encoding="utf-8"))
+    def from_dict(cls, d: dict) -> "TreeEnsemble":
         if d.get("format") != "fish-lgb-trees-v1":
             raise ValueError(f"未知树格式：{d.get('format')}")
         if d.get("objective") != "binary":
@@ -74,6 +73,10 @@ class TreeEnsemble:
             n_trees=int(d["n_trees"]),
             sigmoid=float(d.get("sigmoid", 1.0)),
         )
+
+    @classmethod
+    def from_json(cls, path: str | Path) -> "TreeEnsemble":
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
     # ------------------------------------------------------------------
     def raw_margin(self, X: np.ndarray) -> np.ndarray:

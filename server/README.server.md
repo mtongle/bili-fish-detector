@@ -1,11 +1,12 @@
-# fish-detector · HTTP 服务端
+# fish-detector · HTTP 服务端（纯语义单模型）
 
-把 `scorer.py` 的同一套模型（806 / 807）包成 HTTP 服务，嵌入仍走 new-api，
-服务端内调、批 32、批间 200ms，对 ≤100 条批量请求冷启动实测约 5s。
+把 `scorer.py` 的同一套模型包成 HTTP 服务：嵌入仍走 new-api，服务端内调、
+批 32、批间 200ms。模型是 `model/semantic_lgb.json`（gemma_bare 768 维 →
+LightGBM 31/300，纯 numpy 树推理），**单模型、无 `use_level` / `apply_veto`**。
 
 - 只输出概率 `p_fish`，不做判鱼 / 折叠 / 放行建议
-- 两个模型常驻内存：**806** = fusion（38 维语气特征 + 768 维嵌入），
-  **807** = fusion + `acc_level`（39 维语气特征，多一个账号等级）
+- 无 tone / 昵称 / 等级 / bagu / veto 特征
+- 运行时只依赖 `numpy`（HTTP 用 stdlib）
 
 ---
 
@@ -13,22 +14,13 @@
 
 ### `POST /v1/score`
 
-请求头：`X-API-Key: <FISH_API_KEY>`、`Content-Type: application/json`
+请求头：`X-API-Key: <key>`、`Content-Type: application/json`
 
 ```json
 {
   "comments": [
-    {
-      "id": "322492848785",
-      "text": "本鲸来啦，主人今天想看什么视频呢（摇尾巴）",
-      "video_title": "严苛的宿管几乎要了我的命",
-      "parent_text": "",
-      "parent_uname": "",
-      "level": 2
-    }
-  ],
-  "use_level": true,
-  "apply_veto": false
+    {"id": "322492848785", "text": "本鲸来啦，主人今天想看什么视频呢（摇尾巴）"}
+  ]
 }
 ```
 
@@ -36,48 +28,46 @@
 |---|---|---|
 | `comments[].id` | 否 | 原样回传；缺省填 `idx-0`、`idx-1`… |
 | `comments[].text` | 是 | 评论正文；嵌入只取 `strip()` 后前 600 字（与训练一致） |
-| `comments[].video_title` | 否 | 视频标题（context 特征） |
-| `comments[].parent_text` / `parent_uname` | 否 | 父评论（回复场景，`isReply=true` 时参与 context 特征） |
-| `comments[].level` | 否 | B 站账号等级 0-6，**仅 `use_level=true` 时使用** |
-| `comments[].uname/sign/verify/vip/isReply/like/ctime/hint` | 否 | 与 corpus 行同名字段，语气特征不读昵称/签名 |
-| `use_level` | 否 | `true` → 807（含 acc_level）；`false`/缺省 → 806 |
-| `apply_veto` | 否 | `true` → 叠加 `model/veto_rules.json` 的账号 veto（与 CLI 行为一致）；默认 `false`，只输出裸模型概率 |
+| 其它字段 | 否 | `uname/sign/level/verify/vip/isReply/like/ctime/video_title/parent_text/parent_uname/hint` 均接受但模型不使用 |
+| `use_level` / `apply_veto` | 否 | **已移除**；请求里出现会返回 `400` |
 
 响应 `200`：
 
 ```json
 {
   "results": [
-    {"id": "322492848785", "p_fish": 0.965243, "model": "807"}
+    {"id": "322492848785", "p_fish": 0.476038, "model": "semantic_lgb"}
   ],
   "warnings": [],
-  "_timing": {"embed_ms": 99.6, "total_ms": 139.7, "server_ms": 139.8}
+  "_timing": {"embed_ms": 100.8, "total_ms": 102.5, "server_ms": 102.5}
 }
 ```
 
-- `model` 字段标明本条用的哪个模型（`"807"` / `"806"`）
-- `use_level=true` 且某条缺 `level` 时，该条按 `level=0` 处理，并在 `warnings` 里给出
-  `"N/M 条缺少 level，已按 0 处理（807 模型的 acc_level 特征）"`
+- `model` 固定为 `"semantic_lgb"`
 - `_timing` 仅用于观测，可忽略
 
-错误码：`400` 请求体/字段非法 · `401` `X-API-Key` 无效 · `413` 超过 `max_comments`
-或请求体 >8MB · `502` 嵌入服务不可用 · `500` 其他内部错误。
+错误码：`400` 请求体/字段非法（含旧参数）· `401` `X-API-Key` 无效 · `413` 超过
+`max_comments` 或请求体 >8MB · `502` 嵌入服务不可用 · `500` 其他内部错误。
 
 ### `GET /health`
 
-不鉴权（供容器 healthcheck）。返回模型加载状态、维度、嵌入配置、缓存条数。
+不鉴权（供容器 healthcheck）。返回模型加载状态、维度、树数量、嵌入配置、缓存条数。
 
 `GET /health?deep=1` 额外真调一次嵌入（结果缓存 30s），失败时 `status` 变 `degraded`。
 
 ```json
 {
   "status": "ok",
-  "models": {
-    "806": {"loaded": true, "dim": 806, "tone_features": 38, "threshold": 0.9},
-    "807": {"loaded": true, "dim": 807, "tone_features": 39, "threshold": null}
-  },
-  "embedding": {"api_base": "http://new-api:3000/v1", "model": "embeddinggemma-2:latest",
-                "batch_size": 32, "batch_delay_ms": 200, "cache_entries": 0}
+  "version": "2.0.0",
+  "uptime_s": 4.4,
+  "model": {"loaded": true, "tag": "semantic_lgb", "dim": 768, "trees": 300,
+            "max_depth": 14, "path": ".../model/semantic_lgb.json",
+            "threshold_recommended": 0.9},
+  "load_s": 0.03,
+  "embedding": {"api_base": "http://new-api:3000/v1",
+                "model": "embeddinggemma-2:latest", "batch_size": 32,
+                "batch_delay_ms": 200, "cache_entries": 0},
+  "requests": 0
 }
 ```
 
@@ -85,33 +75,12 @@
 
 ## curl 示例
 
-806（默认，不传 level）：
-
 ```bash
 curl -s http://127.0.0.1:8790/v1/score \
   -H "X-API-Key: $FISH_API_KEY" -H "Content-Type: application/json" \
-  -d '{"comments":[{"id":"c1","text":"这个视频真好看，学到了很多","level":5}]}'
+  -d '{"comments":[{"id":"c1","text":"这个视频真好看，学到了很多"},
+                   {"id":"c2","text":"本鲸来啦，主人今天想看什么视频呢（摇尾巴）"}]}'
 ```
-
-807（`use_level=true`，带账号等级）：
-
-```bash
-curl -s http://127.0.0.1:8790/v1/score \
-  -H "X-API-Key: $FISH_API_KEY" -H "Content-Type: application/json" \
-  -d '{"comments":[{"id":"c2","text":"本鲸来啦，主人今天想看什么视频呢（摇尾巴）","level":2}],"use_level":true}'
-```
-
----
-
-## use_level 语义
-
-| | 806 | 807 |
-|---|---|---|
-| 特征 | 38 tone + 768 emb = 806 | 38 tone + **acc_level** + 768 emb = 807 |
-| 需要 `level` | 否（传了也不用） | 是；缺省按 0（B 站 0 级 ≈ 新号），并给 warning |
-| 适用 | 调用方拿不到账号等级 | 能拿到等级，807 在 1210 定稿上 F1 0.881（@0.95 P 0.945 / R 0.790） |
-
-`acc_level` 是「Lv2 鱼号 vs Lv5/6 真人」的账号身份 shortcut，等级缺失时不要用 807。
 
 ---
 
@@ -120,7 +89,7 @@ curl -s http://127.0.0.1:8790/v1/score \
 ### 方式一：本机直接跑（三步）
 
 ```bash
-# 1) 装依赖（容器里已有 python3.12 时）
+# 1) 装依赖
 pip install -r server/requirements.txt
 
 # 2) 配置两个密钥（都可直接给 key，或给 key 文件路径）
@@ -156,8 +125,8 @@ curl -s localhost:8790/v1/score -H "X-API-Key: <调用方-key>" \
 ```
 
 > 镜像构建上下文是 `fish-detector/` 根目录（`dockerfile: server/Dockerfile`），
-> 模型随镜像打进 `/app/model/`。不想用文件挂载时，直接
-> `FISH_EMB_KEY=xxx FISH_API_KEY=yyy docker compose ... up -d` 即可，`secrets/` 留空。
+> 模型与 `embedded/fish_embedded/trees.py` 随镜像打进 `/app/`。不想用文件挂载时，
+> 直接 `FISH_EMB_KEY=xxx FISH_API_KEY=yyy docker compose ... up -d` 即可，`secrets/` 留空。
 
 ### 配置项（`server/config.example.json`，均可用环境变量覆盖）
 
@@ -167,7 +136,7 @@ curl -s localhost:8790/v1/score -H "X-API-Key: <调用方-key>" \
 | `embedding_model` | `FISH_EMB_MODEL` | `embeddinggemma-2:latest` |
 | `embedding_batch_size` | — | 32 |
 | `embedding_batch_delay_ms` | — | 200 |
-| `model_806` / `model_807` | `FISH_MODEL_806` / `FISH_MODEL_807` | `model/fusion806.joblib` / `model/fusion.joblib` |
+| `model_path` | `FISH_MODEL_PATH` | `model/semantic_lgb.json` |
 | `max_comments` | `FISH_MAX_COMMENTS` | 500 |
 | `host` / `port` | `FISH_HOST` / `FISH_PORT` | `0.0.0.0` / `8790` |
 | 服务密钥 | `FISH_API_KEY` | 必填，否则拒绝启动 |
@@ -180,12 +149,11 @@ curl -s localhost:8790/v1/score -H "X-API-Key: <调用方-key>" \
 ## 一致性验收（真实执行）
 
 `server/verify_consistency.py`：从 corpus 抽 100 条已标注行（fish 50 / human 50，seed=42），
-服务端 `/v1/score` vs 训练侧直算逐条比较：
+服务端 `/v1/score` vs 训练侧直算（`ml/model.semantic_lgb.joblib` booster）逐条比较：
 
-| 模型 | 参考实现 | max\|Δp\| | mean\|Δp\| | >0.01 条数 | 冷启动延迟 |
+| 模型 | 参考实现 | max\|Δp\| | mean\|Δp\| | >0.01 条数 | 延迟 |
 |---|---|---|---|---|---|
-| 806 | `fusion_train.predict_fusion` | 4.99e-07 | 2.36e-07 | 0 | ≈5.2s（100 条冷启动） |
-| 807 | `acclv_experiment` 同款直算 | 4.96e-07 | 2.61e-07 | 0 | 0.02s（命中缓存） |
+| semantic_lgb | `booster.predict`（new-api 嵌入） | **4.98e-07** | 2.29e-07 | 0 | 5.19s（100 条冷启动） |
 
 差值全部来自响应里 `p_fish` 的 6 位小数四舍五入，远小于 0.01 门槛。
 明细见 `server/verify_consistency.json`。
@@ -196,7 +164,7 @@ curl -s localhost:8790/v1/score -H "X-API-Key: <调用方-key>" \
 server/
 ├── server_api.py           # 服务本体（stdlib http.server，无 web 框架依赖）
 ├── config.example.json     # 配置样例（真实 config.json 已 gitignore）
-├── requirements.txt        # numpy / joblib / lightgbm / scikit-learn
+├── requirements.txt        # numpy
 ├── Dockerfile              # python:3.12-slim，EXPOSE 8790
 ├── docker-compose.yml      # 1panel-network（external，可配）
 ├── verify_consistency.py   # 一致性验收脚本

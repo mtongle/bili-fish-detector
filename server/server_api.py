@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""大肥鱼评论识别 · HTTP 服务端。
+"""大肥鱼评论识别 · HTTP 服务端（纯语义单模型）。
 
 端点
 ----
 POST /v1/score   批量打分，body:
-                 {"comments": [{"id","text","video_title","parent_text",
-                                "parent_uname","level", ...}],
-                  "use_level": bool, "apply_veto": bool}
-                 响应 {"results": [{"id","p_fish","model"}], "warnings": [...]}
+                 {"comments": [{"id", "text", ...}, ...]}
+                 响应 {"results": [{"id", "p_fish", "model"}], "warnings": []}
 GET  /health     模型加载状态（不鉴权，供容器 healthcheck）
+
+模型：`model/semantic_lgb.json`（gemma_bare 768 维向量 → LGB 31/300，纯 numpy 树）。
+无 use_level / apply_veto / tone / 昵称 / 等级特征；旧参数会返回 400。
 
 鉴权：X-API-Key 头，密钥来自环境变量 FISH_API_KEY（可指向文件）。
 嵌入：服务端内调 new-api /embeddings，批 32、批间 200ms；key 来自 FISH_EMB_KEY。
-模型：806 = fusion（无账号等级），807 = fusion + acc_level（use_level=true）。
 
 只输出概率，不做判鱼/折叠建议。
 """
@@ -39,10 +39,11 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent                      # fish-detector/
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "embedded"))
 
-import joblib  # noqa: E402
+from fish_embedded.trees import TreeEnsemble  # noqa: E402  # pyright: ignore[reportMissingImports]
 
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 DEFAULTS = {
     "api_base": "http://new-api:3000/v1",
     "embedding_model": "embeddinggemma-2:latest",
@@ -51,20 +52,14 @@ DEFAULTS = {
     "embedding_timeout_s": 60,
     "embedding_retries": 2,
     "embedding_cache_size": 4096,
-    "model_806": "model/fusion806.joblib",
-    "model_807": "model/fusion.joblib",
-    "veto_rules_path": "model/veto_rules.json",
+    "model_path": "model/semantic_lgb.json",
     "max_comments": 500,
     "max_body_chars": 600,
     "host": "0.0.0.0",
     "port": 8790,
 }
 
-ROW_FIELDS = {
-    "id": None, "text": "", "uname": "", "sign": "", "level": 0, "verify": None,
-    "vip": 0, "isReply": False, "like": 0, "ctime": 0, "video_title": "",
-    "parent_text": "", "parent_uname": "", "src": "", "hint": {},
-}
+ROW_FIELDS = {"id": None, "text": ""}
 
 
 # ---------------------------------------------------------------------------
@@ -102,19 +97,15 @@ def load_config() -> dict:
         "FISH_EMB_MODEL": ("embedding_model", str),
         "FISH_HOST": ("host", str),
         "FISH_PORT": ("port", int),
-        "FISH_MODEL_806": ("model_806", str),
-        "FISH_MODEL_807": ("model_807", str),
+        "FISH_MODEL_PATH": ("model_path", str),
         "FISH_MAX_COMMENTS": ("max_comments", int),
     }
     for env, (key, cast) in env_map.items():
         if os.environ.get(env):
             cfg[key] = cast(os.environ[env])
 
-    # 模型路径一律相对「包根目录」（Docker 里 /app，本地是 fish-detector/）
-    base = ROOT
-    for key in ("model_806", "model_807", "veto_rules_path"):
-        p = Path(cfg[key])
-        cfg["_" + key] = str(p if p.is_absolute() else (base / p).resolve())
+    p = Path(cfg["model_path"])
+    cfg["_model_path"] = str(p if p.is_absolute() else (ROOT / p).resolve())
 
     cfg["_emb_key"] = _resolve_secret(os.environ.get("FISH_EMB_KEY"))
     cfg["_api_key"] = _resolve_secret(os.environ.get("FISH_API_KEY"))
@@ -233,68 +224,33 @@ def l2_normalize(arr: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # 模型
 # ---------------------------------------------------------------------------
-class ModelBundle:
-    """统一 806 / 807 两种 bundle（sklearn scaler 或裸数组）。"""
+class SemanticModel:
+    """纯语义 LGB：树 JSON + 元数据，numpy 推理。"""
 
-    def __init__(self, path: str, tag: str):
-        b = joblib.load(path)
-        self.tag = tag
+    def __init__(self, path: str):
         self.path = path
-        self.dim = int(b["dim"])
-        self.tone_names = list(b["tone_names"])
-        self.extra_names = list(b.get("extra_names") or [])
-        self.names = self.tone_names + self.extra_names
-        self.max_body_chars = int(b.get("max_body_chars", 600))
-        self.clf = b["clf"]
-        self.head = b.get("head", "lgb")
-        if self.head != "lgb":
-            raise SystemExit(f"只支持 lgb 头，{path} 是 {self.head}")
-        if "scaler_e_mean" in b:            # fish-detector 包内的裸数组格式
-            self.e_mean = np.asarray(b["scaler_e_mean"], dtype=np.float64)
-            self.e_scale = np.asarray(b["scaler_e_scale"], dtype=np.float64)
-            self.t_mean = np.asarray(b["scaler_t_mean"], dtype=np.float64)
-            self.t_scale = np.asarray(b["scaler_t_scale"], dtype=np.float64)
-        else:                               # sklearn StandardScaler 格式
-            self.e_mean, self.e_scale = self._scaler_arrays(b["scaler_e"])
-            self.t_mean, self.t_scale = self._scaler_arrays(b["scaler_t"])
-        if self.e_mean.size != 768 or self.t_mean.size != self.dim - 768:
-            raise SystemExit(f"scaler 维度不符：{self.e_mean.size}/{self.t_mean.size} vs {self.dim}")
-        self.metrics = b.get("metrics", {})
-        self.threshold = b.get("threshold_recommended")
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        self.trees = TreeEnsemble.from_dict(d)
+        self.meta = dict(d.get("meta") or {})
+        self.thresholds = dict(d.get("thresholds") or {})
+        self.metrics = dict(d.get("metrics") or {})
+        self.dim = self.trees.n_features
+        self.max_body_chars = int(self.meta.get("max_body_chars", 600))
+        if self.dim != 768:
+            raise SystemExit(f"树维度 {self.dim} != 768")
+        self.tag = "semantic_lgb"
 
-    @staticmethod
-    def _scaler_arrays(sc):
-        if hasattr(sc, "mean_") and hasattr(sc, "scale_"):
-            return (np.asarray(sc.mean_, dtype=np.float64),
-                    np.asarray(sc.scale_, dtype=np.float64))
-        return (np.asarray(sc["mean"], dtype=np.float64),
-                np.asarray(sc["scale"], dtype=np.float64))
-
-    def transform_e(self, E: np.ndarray) -> np.ndarray:
-        return (E - self.e_mean) / self.e_scale
-
-    def transform_t(self, T: np.ndarray) -> np.ndarray:
-        return (T - self.t_mean) / self.t_scale
-
-    def predict(self, E: np.ndarray, T: np.ndarray) -> np.ndarray:
-        if T.shape[1] != len(self.names):
-            raise RuntimeError(f"{self.tag}: tone 维度 {T.shape[1]} != {len(self.names)}")
-        X = np.hstack([self.transform_t(T), self.transform_e(E)])
-        if X.shape[1] != self.dim:
-            raise RuntimeError(f"{self.tag}: 输入维度 {X.shape[1]} != {self.dim}")
-        return np.asarray(self.clf.predict(X), dtype=np.float64)
+    def predict(self, E: np.ndarray) -> np.ndarray:
+        if E.ndim != 2 or E.shape[1] != self.dim:
+            raise RuntimeError(f"输入维度 {E.shape} != {self.dim}")
+        return self.trees.predict(E)
 
 
 def normalize_row(row: dict) -> dict:
     out = dict(ROW_FIELDS)
     if isinstance(row, dict):
         out.update(row)
-    for k in ("text", "uname", "video_title", "parent_text", "parent_uname", "sign"):
-        out[k] = str(out.get(k) or "")
-    if not isinstance(out.get("hint"), dict):
-        out["hint"] = {}
-    # 原始请求里 level 是否缺失（normalize 后已填默认 0，必须提前记）
-    out["_level_missing"] = not (isinstance(row, dict) and row.get("level") not in (None, ""))
+    out["text"] = str(out.get("text") or "")
     return out
 
 
@@ -311,118 +267,48 @@ class FishService:
         self.cfg = cfg
         self.started = time.time()
         t0 = time.time()
-        self.m806 = ModelBundle(cfg["_model_806"], "806")
-        self.m807 = ModelBundle(cfg["_model_807"], "807")
+        self.model = SemanticModel(cfg["_model_path"])
         self.load_s = round(time.time() - t0, 2)
         self.emb = EmbeddingClient(cfg)
-        self.veto = {}
-        veto_path = cfg.get("_veto_rules_path")
-        if veto_path and Path(veto_path).exists():
-            self.veto = json.loads(Path(veto_path).read_text(encoding="utf-8"))
         self._probe_cache = {"ts": 0.0, "data": None}
         self._probe_lock = threading.Lock()
-        self._tone_mod = None
         self._n_requests = 0
         self._req_lock = threading.Lock()
-        self._predict_lock = threading.Lock()   # LightGBM Booster 推理串行化，避免并发不确定性
-
-    # -- tone --------------------------------------------------------------
-    def _tone(self, rows: list[dict], names: list[str]) -> np.ndarray:
-        if self._tone_mod is None:
-            import tone_features as TF  # 延迟导入，只有用到才需要
-            self._tone_mod = TF
-        TF = self._tone_mod
-        feats = [TF.extract(r) for r in rows]
-        missing = [n for n in names if n not in feats[0]]
-        if missing:
-            raise RuntimeError(f"tone 特征缺失：{missing[:5]}")
-        return np.asarray([[f[n] for n in names] for f in feats], dtype=np.float64)
-
-    def _tone_for(self, bundle: ModelBundle, rows: list[dict]) -> np.ndarray:
-        T = self._tone(rows, bundle.tone_names)
-        if bundle.extra_names:
-            # 请求字段名 → 特征名（acc_level 来自 level）
-            src = {"acc_level": "level"}
-            extra = np.asarray([[float(row.get(src.get(name, name)) or 0)
-                                 for name in bundle.extra_names] for row in rows],
-                               dtype=np.float64)
-            T = np.hstack([T, extra])
-        return T
+        self._predict_lock = threading.Lock()
 
     # -- score -------------------------------------------------------------
-    def score(self, rows: list[dict], use_level: bool, apply_veto: bool = False) -> dict:
-        bundle = self.m807 if use_level else self.m806
-        warnings: list[str] = []
-        if use_level:
-            missing = [r for r in rows if r.get("_level_missing")]
-            if missing:
-                warnings.append(
-                    f"{len(missing)}/{len(rows)} 条缺少 level，已按 0 处理（807 模型的 acc_level 特征）")
-
-        texts = [render_text(r, bundle.max_body_chars) for r in rows]
+    def score(self, rows: list[dict]) -> dict:
+        texts = [render_text(r, self.model.max_body_chars) for r in rows]
         t0 = time.time()
         E = self.emb.embed(texts)
         t_emb = time.time() - t0
-        T = self._tone_for(bundle, rows)
         with self._predict_lock:
-            p = bundle.predict(E, T)
-        if apply_veto:
-            p = self.apply_veto(p, rows)
+            p = self.model.predict(E)
         return {
-            "results": [{"id": r.get("id"), "p_fish": round(float(x), 6), "model": bundle.tag}
+            "results": [{"id": r.get("id"), "p_fish": round(float(x), 6),
+                         "model": self.model.tag}
                         for r, x in zip(rows, p)],
-            "warnings": warnings,
+            "warnings": [],
             "_timing": {"embed_ms": round(t_emb * 1000, 1),
                         "total_ms": round((time.time() - t0) * 1000, 1)},
         }
-
-    def apply_veto(self, p: np.ndarray, rows: list[dict]) -> np.ndarray:
-        veto = self.veto
-        if not veto.get("enabled") or not veto.get("selected_rule"):
-            return p
-        rule = veto.get("rules", {}).get(veto["selected_rule"])
-        if not rule or not rule.get("enabled", True):
-            return p
-        TF = self._tone_mod
-        if TF is None:
-            import tone_features as TF  # type: ignore
-            self._tone_mod = TF
-        trigger = float(rule["trigger_p"])
-        level_min = int(rule.get("acc_level_min", 0))
-        name_len_min = int(rule.get("name_len_min", 0))
-        name_all_zero = list(rule.get("name_all_zero", []))
-        mult = float(rule.get("veto_multiplier", 1.0))
-        out = p.copy()
-        for i, row in enumerate(rows):
-            if out[i] < trigger:
-                continue
-            f = TF.extract(row)
-            if int(f.get("acc_level", 0)) < level_min:
-                continue
-            if int(f.get("name_len", 0)) < name_len_min:
-                continue
-            if any(int(f.get(k, 0)) != 0 for k in name_all_zero):
-                continue
-            out[i] = out[i] * mult
-        return out
 
     def health(self, deep: bool = False) -> dict:
         data = {
             "status": "ok",
             "version": VERSION,
             "uptime_s": round(time.time() - self.started, 1),
-            "models": {
-                "806": {"loaded": True, "dim": self.m806.dim, "path": self.m806.path,
-                        "tone_features": len(self.m806.names), "threshold": self.m806.threshold},
-                "807": {"loaded": True, "dim": self.m807.dim, "path": self.m807.path,
-                        "tone_features": len(self.m807.names), "threshold": self.m807.threshold},
+            "model": {
+                "loaded": True, "tag": self.model.tag, "dim": self.model.dim,
+                "trees": self.model.trees.n_trees, "max_depth": self.model.trees.max_depth,
+                "path": self.model.path,
+                "threshold_recommended": self.model.meta.get("threshold_recommended"),
             },
             "load_s": self.load_s,
             "embedding": {"api_base": self.emb.api_base, "model": self.emb.model,
                           "batch_size": self.emb.batch_size,
                           "batch_delay_ms": int(self.emb.delay_s * 1000),
                           "cache_entries": len(self.emb._cache)},
-            "veto": {"loaded": bool(self.veto), "selected": self.veto.get("selected_rule")},
             "requests": self._n_requests,
         }
         if deep:
@@ -500,6 +386,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/":
             self._send(200, {"name": "fish-detector", "version": VERSION,
+                             "model": "semantic_lgb",
                              "endpoints": ["POST /v1/score", "GET /health"]})
             return
         self._err(404, "not found")
@@ -532,6 +419,11 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._err(400, "请求体必须是 JSON 对象")
             return
+        for legacy in ("use_level", "apply_veto"):
+            if legacy in body:
+                self._err(400, f"{legacy} 已移除：纯语义单模型不接受该参数"
+                               f"（等级/veto 特征已下线）")
+                return
         comments = body.get("comments")
         if not isinstance(comments, list) or not comments:
             self._err(400, "comments 必须是非空数组")
@@ -549,11 +441,9 @@ class Handler(BaseHTTPRequestHandler):
                 row["id"] = f"idx-{i}"
             rows.append(row)
 
-        use_level = bool(body.get("use_level", False))
-        apply_veto = bool(body.get("apply_veto", False))
         try:
             t0 = time.time()
-            out = SERVICE.score(rows, use_level=use_level, apply_veto=apply_veto)  # type: ignore[union-attr]
+            out = SERVICE.score(rows)  # type: ignore[union-attr]
             out["_timing"]["server_ms"] = round((time.time() - t0) * 1000, 1)
             with SERVICE._req_lock:  # type: ignore[union-attr]
                 SERVICE._n_requests += 1  # type: ignore[union-attr]
@@ -576,8 +466,8 @@ def main() -> None:
     httpd.daemon_threads = True
     print(f"fish-detector server {VERSION} listening on {host}:{port}", flush=True)
     print(f"  config      : {CFG.get('_config_path')}", flush=True)
-    print(f"  806 model   : {CFG['_model_806']}", flush=True)
-    print(f"  807 model   : {CFG['_model_807']}", flush=True)
+    print(f"  model       : {CFG['_model_path']} "
+          f"({SERVICE.model.trees.n_trees} trees)", flush=True)
     print(f"  embedding   : {CFG['api_base']} / {CFG['embedding_model']}", flush=True)
     try:
         httpd.serve_forever()

@@ -9,19 +9,14 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# lightgbm 需要 libgomp
-RUN apt-get update \
- && apt-get install -y --no-install-recommends libgomp1 \
- && rm -rf /var/lib/apt/lists/*
-
 COPY server/requirements.txt /app/server/requirements.txt
 RUN pip install --no-cache-dir -r /app/server/requirements.txt
 
 COPY server/server_api.py /app/server/server_api.py
 COPY server/config.example.json /app/config.json
+COPY embedded/fish_embedded/__init__.py /app/embedded/fish_embedded/__init__.py
+COPY embedded/fish_embedded/trees.py /app/embedded/fish_embedded/trees.py
 COPY model/ /app/model/
-COPY tone_features.py /app/tone_features.py
-COPY vendor/ /app/vendor/
 
 RUN useradd --system --uid 10001 --no-create-home fish \
  && chown -R fish:fish /app
