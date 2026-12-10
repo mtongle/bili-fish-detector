@@ -1,0 +1,77 @@
+{
+  "generated_at": "2026-12-10 22:49:07",
+  "model": "semantic_lgb",
+  "variant": "q4",
+  "sample": {
+    "n": 200,
+    "fish": 100,
+    "human": 100,
+    "seed": 7
+  },
+  "embedded_vs_ref": {
+    "n": 200,
+    "max_abs_diff": 0.38278128893733876,
+    "mean_abs_diff": 0.03344107887497215,
+    "p95_abs_diff": 0.20346746101619265,
+    "n_over_tol": 56,
+    "tol": 0.02,
+    "pass": false,
+    "worst": [
+      {
+        "i": 12,
+        "ref": 0.992434,
+        "embedded": 0.609653,
+        "diff": 0.382781
+      },
+      {
+        "i": 67,
+        "ref": 0.008932,
+        "embedded": 0.348065,
+        "diff": 0.339133
+      },
+      {
+        "i": 194,
+        "ref": 0.993104,
+        "embedded": 0.658941,
+        "diff": 0.334163
+      },
+      {
+        "i": 0,
+        "ref": 0.99081,
+        "embedded": 0.689156,
+        "diff": 0.301654
+      },
+      {
+        "i": 29,
+        "ref": 0.992541,
+        "embedded": 0.697773,
+        "diff": 0.294768
+      }
+    ]
+  },
+  "tree_align": {
+    "max_abs_diff": 4.2500725161431774e-17,
+    "pass": true
+  },
+  "embedding": {
+    "mean_cos": 0.9864633044786598,
+    "min_cos": 0.9535836322938915,
+    "max_abs_diff": 0.03827427695037103
+  },
+  "timing": {
+    "init_s": 0.04,
+    "warmup_s": 1.384,
+    "embedder_load_s": 1.36,
+    "batch_200_s": 7.036,
+    "per_item_ms": 35.18,
+    "single_avg_ms": 41.8,
+    "reference_newapi_s": 1.2
+  },
+  "size": {
+    "assets_mb": 0.69,
+    "model_mb": 206.69,
+    "model_dir": "embedded/.cache",
+    "assets_dir": "/opt/data/workspace/bili/fish-detector/embedded/fish_embedded/assets"
+  },
+  "pass": false
+}
