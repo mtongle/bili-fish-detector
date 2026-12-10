@@ -1,0 +1,38 @@
+# 大肥鱼评论识别 HTTP 服务
+# 用法：
+#   1) 准备密钥文件（不要提交）：
+#        mkdir -p server/secrets
+#        printf '%s' '<new-api-key>' > server/secrets/fish_emb_key
+#        printf '%s' '<给调用方的-API-key>' > server/secrets/fish_api_key
+#        chmod 600 server/secrets/*
+#   2) docker compose -f server/docker-compose.yml up -d --build
+#
+# 也可以不用文件，直接把密钥写进环境变量：
+#   FISH_EMB_KEY=sk-xxx FISH_API_KEY=xxx docker compose -f server/docker-compose.yml up -d
+services:
+  fish-detector:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: fish-detector-server:latest
+    container_name: fish-detector
+    restart: unless-stopped
+    ports:
+      - "${FISH_PORT:-8790}:8790"
+    environment:
+      FISH_CONFIG: /app/config.json
+      FISH_API_BASE: ${FISH_API_BASE:-http://new-api:3000/v1}
+      FISH_EMB_MODEL: ${FISH_EMB_MODEL:-embeddinggemma-2:latest}
+      # 两个变量都支持「密钥原文」或「文件路径」两种写法
+      FISH_EMB_KEY: ${FISH_EMB_KEY:-/run/secrets/fish_emb_key}
+      FISH_API_KEY: ${FISH_API_KEY:-/run/secrets/fish_api_key}
+    volumes:
+      # 整个目录挂进去：用环境变量直传 key 时目录留空即可
+      - ./secrets:/run/secrets:ro
+    networks:
+      - fish-net
+
+networks:
+  fish-net:
+    external: true
+    name: ${FISH_NETWORK:-1panel-network}

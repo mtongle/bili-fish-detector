@@ -3,3 +3,16 @@ __pycache__/
 .emb-api-key
 config.local.json
 *.local.json
+
+# server: 密钥与本地配置不入库
+server/secrets/*
+!server/secrets/.gitkeep
+server/config.json
+
+# embedded: 虚拟环境 / 下载缓存 / 构建产物 / 模型权重不入库
+embedded/.venv/
+embedded/.cache/
+embedded/assets/models/
+embedded/build/
+embedded/dist/
+*.egg-info/

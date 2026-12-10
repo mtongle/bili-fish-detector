@@ -103,6 +103,14 @@ fish-detector/
     └── comments.jsonl
 ```
 
+## 其它形态
+
+- **HTTP 服务**：`server/`（`server_api.py` + Dockerfile + compose）。`POST /v1/score`
+  支持 `use_level` 在 806 / 807 之间切换，`GET /health` 探活。见 `server/README.server.md`。
+- **离线内嵌包**：`embedded/`（`fish_embedded`）。EmbeddingGemma-2 ONNX int8 本地推理 +
+  纯 numpy LightGBM，不依赖 new-api，协议与 server 一致。见 `embedded/README.md`，
+  验收报告在 `ml/report.embedded.md`。
+
 ## 说明
 
 - `vendor/bagu.py` + `vendor/wordlist.json` 是八股文本打分器的**冻结副本**，只用于

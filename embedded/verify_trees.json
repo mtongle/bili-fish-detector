@@ -1,0 +1,30 @@
+{
+  "generated_at": "2026-12-10 15:10:04",
+  "models": {
+    "806": {
+      "n": 500,
+      "max_abs_diff_real": 1.214306433183765e-17,
+      "max_abs_diff_random": 4.440892098500626e-16,
+      "max_abs_diff": 4.440892098500626e-16,
+      "pass": true,
+      "trees": 300,
+      "max_depth": 15,
+      "nodes": 18300,
+      "numpy_ms_per_n": 67.7,
+      "numpy_ms_per_n_random": 67.4
+    },
+    "807": {
+      "n": 500,
+      "max_abs_diff_real": 1.0408340855860843e-17,
+      "max_abs_diff_random": 3.885780586188048e-16,
+      "max_abs_diff": 3.885780586188048e-16,
+      "pass": true,
+      "trees": 300,
+      "max_depth": 15,
+      "nodes": 18300,
+      "numpy_ms_per_n": 65.2,
+      "numpy_ms_per_n_random": 68.1
+    }
+  },
+  "pass": true
+}

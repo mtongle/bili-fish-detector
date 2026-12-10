@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.pyo
+.git
+.venv/
+**/.venv/
+embedded/.cache/
+embedded/assets/models/
+server/secrets/
+*.local.json
+*.egg-info/
+tests/

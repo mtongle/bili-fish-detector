@@ -1,0 +1,114 @@
+{
+  "generated_at": "2026-12-10 15:08:59",
+  "variant": "int8",
+  "sample": {
+    "n": 200,
+    "fish": 100,
+    "human": 100,
+    "seed": 7
+  },
+  "model_806": {
+    "n": 200,
+    "max_abs_diff": 0.01346646919681985,
+    "mean_abs_diff": 0.0004080975489889727,
+    "p95_abs_diff": 0.0017024968582297184,
+    "n_over_tol": 0,
+    "tol": 0.02,
+    "pass": true,
+    "worst": [
+      {
+        "i": 137,
+        "ref": 0.001405,
+        "embedded": 0.014871,
+        "diff": 0.013466
+      },
+      {
+        "i": 35,
+        "ref": 0.9994,
+        "embedded": 0.995345,
+        "diff": 0.004055
+      },
+      {
+        "i": 36,
+        "ref": 0.999373,
+        "embedded": 0.995671,
+        "diff": 0.003702
+      },
+      {
+        "i": 141,
+        "ref": 0.001073,
+        "embedded": 0.004768,
+        "diff": 0.003695
+      },
+      {
+        "i": 188,
+        "ref": 0.999335,
+        "embedded": 0.996168,
+        "diff": 0.003167
+      }
+    ]
+  },
+  "model_807": {
+    "n": 200,
+    "max_abs_diff": 0.0011287737602372339,
+    "mean_abs_diff": 7.643403735906604e-05,
+    "p95_abs_diff": 0.00038513419632363316,
+    "n_over_tol": 0,
+    "tol": 0.02,
+    "pass": true,
+    "worst": [
+      {
+        "i": 24,
+        "ref": 0.999785,
+        "embedded": 0.998656,
+        "diff": 0.001129
+      },
+      {
+        "i": 35,
+        "ref": 0.999775,
+        "embedded": 0.998891,
+        "diff": 0.000884
+      },
+      {
+        "i": 25,
+        "ref": 0.999842,
+        "embedded": 0.998978,
+        "diff": 0.000864
+      },
+      {
+        "i": 53,
+        "ref": 0.99981,
+        "embedded": 0.999015,
+        "diff": 0.000795
+      },
+      {
+        "i": 64,
+        "ref": 0.000393,
+        "embedded": 0.001147,
+        "diff": 0.000754
+      }
+    ]
+  },
+  "embedding": {
+    "mean_cos": 0.9998073072928839,
+    "min_cos": 0.9987830033022518,
+    "max_abs_diff": 0.006391490109803732
+  },
+  "timing": {
+    "init_s": 0.061,
+    "warmup_s": 1.377,
+    "embedder_load_s": 1.244,
+    "batch_200_s_806": 9.673,
+    "batch_200_s_807": 9.57,
+    "per_item_ms_807": 47.85,
+    "single_avg_ms_807": 122.33,
+    "reference_newapi_s": 1.2
+  },
+  "size": {
+    "assets_mb": 1.42,
+    "model_mb": 346.39,
+    "model_dir": "/opt/data/workspace/bili/fish-detector/embedded/.cache",
+    "assets_dir": "/opt/data/workspace/bili/fish-detector/embedded/fish_embedded/assets"
+  },
+  "pass": true
+}

@@ -1,0 +1,112 @@
+{
+  "generated_at": "2026-12-10 15:16:05",
+  "corpus": {
+    "rows": 11860,
+    "labeled_used": 1862,
+    "sampled": 100,
+    "fish": 50,
+    "human": 50,
+    "seed": 42
+  },
+  "model_806": {
+    "n": 100,
+    "max_abs_diff": 4.99421586974691e-07,
+    "mean_abs_diff": 2.3565248946849689e-07,
+    "p95_abs_diff": 4.717118062602665e-07,
+    "n_over_tol": 0,
+    "tol": 0.01,
+    "latency_s": 5.248,
+    "pass": true,
+    "worst": [
+      {
+        "i": 6,
+        "ref": 0.999803,
+        "server": 0.999803,
+        "diff": 0.0
+      },
+      {
+        "i": 1,
+        "ref": 4e-06,
+        "server": 4e-06,
+        "diff": 0.0
+      },
+      {
+        "i": 32,
+        "ref": 2.7e-05,
+        "server": 2.7e-05,
+        "diff": 0.0
+      },
+      {
+        "i": 20,
+        "ref": 0.999757,
+        "server": 0.999757,
+        "diff": 0.0
+      },
+      {
+        "i": 90,
+        "ref": 0.999462,
+        "server": 0.999462,
+        "diff": 0.0
+      }
+    ]
+  },
+  "model_807": {
+    "n": 100,
+    "max_abs_diff": 4.964748230210472e-07,
+    "mean_abs_diff": 2.614816286996634e-07,
+    "p95_abs_diff": 4.7098995866745594e-07,
+    "n_over_tol": 0,
+    "tol": 0.01,
+    "latency_s": 0.025,
+    "pass": true,
+    "worst": [
+      {
+        "i": 49,
+        "ref": 0.000229,
+        "server": 0.000229,
+        "diff": 0.0
+      },
+      {
+        "i": 48,
+        "ref": 0.999936,
+        "server": 0.999936,
+        "diff": 0.0
+      },
+      {
+        "i": 25,
+        "ref": 0.999897,
+        "server": 0.999897,
+        "diff": 0.0
+      },
+      {
+        "i": 26,
+        "ref": 0.999852,
+        "server": 0.999852,
+        "diff": 0.0
+      },
+      {
+        "i": 55,
+        "ref": 0.999986,
+        "server": 0.999986,
+        "diff": 0.0
+      }
+    ]
+  },
+  "pass": true,
+  "server_warnings": {
+    "806": [],
+    "807": []
+  },
+  "server_timing": {
+    "806": {
+      "embed_ms": 5206.9,
+      "total_ms": 5229.7,
+      "server_ms": 5230.1
+    },
+    "807": {
+      "embed_ms": 0.7,
+      "total_ms": 22.1,
+      "server_ms": 22.3
+    }
+  }
+}
