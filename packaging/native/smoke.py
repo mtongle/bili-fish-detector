@@ -107,7 +107,8 @@ def run_cli(executable: Path, command: str, env: dict[str, str], work_dir: Path,
             timeout: int = 45) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [str(executable), *command.split()], cwd=work_dir, env=env,
-        text=True, capture_output=True, timeout=timeout, check=False,
+        text=True, encoding="utf-8", errors="replace",
+        capture_output=True, timeout=timeout, check=False,
     )
 
 
