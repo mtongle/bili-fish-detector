@@ -76,6 +76,7 @@ jobs:
         with:
           name: fish-detector-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.name }}
           path: dist/fish-detector-*
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
 
