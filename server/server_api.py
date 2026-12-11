@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import signal
@@ -309,6 +310,10 @@ class EmbeddingClient:
                 return arr
             except urllib.error.HTTPError as exc:
                 last_err = EmbeddingError(f"embedding upstream HTTP error (status {exc.code})")
+            except http.client.IncompleteRead:
+                last_err = EmbeddingError("embedding upstream response was truncated")
+            except http.client.HTTPException:
+                last_err = EmbeddingError("embedding upstream HTTP transport error")
             except (socket.timeout, TimeoutError) as exc:
                 last_err = EmbeddingError("embedding upstream timed out")
             except urllib.error.URLError as exc:
@@ -366,6 +371,9 @@ class EmbeddingClient:
 
 
 def l2_normalize(arr: np.ndarray) -> np.ndarray:
+    # The classifier bundle requires every input row to be an L2 unit vector.
+    if np.any(np.all(arr == 0, axis=1)):
+        raise EmbeddingProtocolError("embedding upstream returned a zero vector")
     # Keep normal-range arithmetic unchanged; rescale only overflow/underflow rows.
     with np.errstate(over="ignore", under="ignore"):
         norms = np.linalg.norm(arr, axis=1, keepdims=True)

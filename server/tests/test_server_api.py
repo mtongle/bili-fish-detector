@@ -6,6 +6,7 @@ These tests verify HTTP/config behavior, not embedding quality or classifier acc
 from __future__ import annotations
 
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -232,12 +233,27 @@ class TestEmbeddingProtocol(unittest.TestCase):
         vector = np.zeros((1, 768), dtype=np.float64)
         vector[0, :2] = (3.0, 4.0)
         normalized = api.l2_normalize(vector)
+        self.assertTrue(np.isfinite(normalized).all())
+        self.assertAlmostEqual(float(np.linalg.norm(normalized[0])), 1.0)
         np.testing.assert_allclose(normalized[0, :2], (0.6, 0.8), rtol=0, atol=0)
 
-    def test_l2_normalize_preserves_zero_vector_as_zero(self):
-        vector = np.zeros((1, 768), dtype=np.float64)
-        normalized = api.l2_normalize(vector)
-        np.testing.assert_array_equal(normalized, vector)
+    def test_rejects_all_zero_embedding(self):
+        client = _client(embedding_retries=0)
+        with mock.patch.object(api.urllib.request, "urlopen", return_value=_response([
+            {"index": 0, "embedding": _vector(0.0)},
+        ])):
+            with self.assertRaisesRegex(api.EmbeddingProtocolError, "zero vector"):
+                client.embed(["all zero embedding"])
+
+    def test_rejects_batch_containing_zero_embedding_row(self):
+        client = _client(embedding_retries=0)
+        with mock.patch.object(api.urllib.request, "urlopen", return_value=_response([
+            {"index": 0, "embedding": _vector()},
+            {"index": 1, "embedding": _vector(0.0)},
+        ])):
+            with self.assertRaisesRegex(api.EmbeddingProtocolError, "zero vector"):
+                client.embed(["valid row", "zero row"])
+        self.assertEqual(client._cache, {})
 
     def test_rejects_wrong_count(self):
         client = _client(embedding_retries=0)
@@ -279,12 +295,30 @@ class TestEmbeddingProtocol(unittest.TestCase):
                 self.assertIn(expected, message)
                 self.assertNotIn("private", message)
 
-    def test_invalid_json_is_protocol_error_without_body_echo(self):
-        client = _client(embedding_retries=0)
-        with mock.patch.object(api.urllib.request, "urlopen", return_value=io.BytesIO(b"private body")):
+    def test_invalid_json_is_protocol_error_without_retry_or_body_echo(self):
+        client = _client(embedding_retries=2)
+        with mock.patch.object(api.urllib.request, "urlopen", return_value=io.BytesIO(b"private body")) as upstream, \
+             mock.patch.object(api.time, "sleep") as sleep:
             with self.assertRaisesRegex(api.EmbeddingProtocolError, "invalid response") as caught:
                 client._post(["private request body"])
+        self.assertEqual(upstream.call_count, 1)
+        sleep.assert_not_called()
         self.assertNotIn("private", str(caught.exception))
+
+    def test_truncated_http_200_response_retries(self):
+        client = _client(embedding_retries=2)
+        truncated = mock.MagicMock()
+        truncated.__enter__.return_value = truncated
+        truncated.read.side_effect = http.client.IncompleteRead(b"{\"data\":", 10)
+        complete = _response([
+            {"index": 0, "embedding": _vector()},
+        ])
+        with mock.patch.object(api.urllib.request, "urlopen",
+                               side_effect=[truncated, truncated, complete]) as upstream, \
+             mock.patch.object(api.time, "sleep"):
+            result = client._post(["truncated response test"])
+        self.assertEqual(upstream.call_count, 3)
+        self.assertEqual(result.shape, (1, 768))
 
     def test_numeric_conversion_overflow_is_protocol_error_without_retry(self):
         client = _client(embedding_retries=2)
