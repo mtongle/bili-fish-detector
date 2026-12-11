@@ -100,6 +100,16 @@ class TestStartupValidation(unittest.TestCase):
                     api.main()
             return str(caught.exception)
 
+    def _startup_error_with_meta(self, updates=None, remove=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = json.loads(MODEL_PATH.read_text(encoding="utf-8"))
+            for field in remove:
+                bundle["meta"].pop(field, None)
+            bundle["meta"].update(updates or {})
+            model_path = Path(tmp) / "metadata-mutated-bundle.json"
+            model_path.write_text(json.dumps(bundle), encoding="utf-8")
+            return self._startup_error(_bundle_config(model_path=str(model_path)))
+
     def test_openai_missing_embedding_key_is_clear(self):
         message = self._startup_error(_bundle_config(), omit=("FISH_EMB_KEY",))
         self.assertIn("missing FISH_EMB_KEY", message)
@@ -159,6 +169,21 @@ class TestStartupValidation(unittest.TestCase):
             with _loaded_config(cfg, omit=("FISH_API_KEY", "FISH_EMB_KEY")):
                 pass
 
+    def test_rejects_noncanonical_l2_metadata_at_startup(self):
+        for value in (False, "true", 1):
+            with self.subTest(value=value):
+                message = self._startup_error_with_meta({"l2": value})
+                self.assertIn("meta.l2 must be true", message)
+        with self.subTest(value="missing"):
+            message = self._startup_error_with_meta(remove=("l2",))
+            self.assertIn("meta.l2 must be true", message)
+
+    def test_rejects_wrong_metadata_dimensions_at_startup(self):
+        for field in ("dim", "n_features"):
+            with self.subTest(field=field):
+                message = self._startup_error_with_meta({field: 767})
+                self.assertIn(f"meta.{field} must be 768", message)
+
 
 class TestEmbeddingProtocol(unittest.TestCase):
     def test_openai_compatible_batch_is_ordered_and_authorized(self):
@@ -194,6 +219,25 @@ class TestEmbeddingProtocol(unittest.TestCase):
             result = client.embed(["normalization protocol test"])
         self.assertAlmostEqual(float(np.linalg.norm(result[0])), 1.0)
         self.assertEqual(result.shape, (1, 768))
+
+    def test_l2_normalize_large_finite_vector_is_unit_length(self):
+        vector = np.zeros((1, 768), dtype=np.float64)
+        vector[0, :2] = 1e200
+        normalized = api.l2_normalize(vector)
+        self.assertTrue(np.isfinite(normalized).all())
+        self.assertAlmostEqual(float(np.linalg.norm(normalized[0])), 1.0)
+        self.assertAlmostEqual(float(normalized[0, 0]), 1.0 / np.sqrt(2.0))
+
+    def test_l2_normalize_keeps_normal_range_values(self):
+        vector = np.zeros((1, 768), dtype=np.float64)
+        vector[0, :2] = (3.0, 4.0)
+        normalized = api.l2_normalize(vector)
+        np.testing.assert_allclose(normalized[0, :2], (0.6, 0.8), rtol=0, atol=0)
+
+    def test_l2_normalize_preserves_zero_vector_as_zero(self):
+        vector = np.zeros((1, 768), dtype=np.float64)
+        normalized = api.l2_normalize(vector)
+        np.testing.assert_array_equal(normalized, vector)
 
     def test_rejects_wrong_count(self):
         client = _client(embedding_retries=0)
@@ -242,6 +286,14 @@ class TestEmbeddingProtocol(unittest.TestCase):
                 client._post(["private request body"])
         self.assertNotIn("private", str(caught.exception))
 
+    def test_numeric_conversion_overflow_is_protocol_error_without_retry(self):
+        client = _client(embedding_retries=2)
+        items = [{"index": 0, "embedding": [10 ** 400] + [0.0] * 767}]
+        with mock.patch.object(api.urllib.request, "urlopen", return_value=_response(items)) as upstream:
+            with self.assertRaisesRegex(api.EmbeddingProtocolError, "invalid response"):
+                client._post(["overflow protocol test"])
+        self.assertEqual(upstream.call_count, 1)
+
     def test_deep_probe_bypasses_vector_lru(self):
         cfg = _bundle_config(embedding_provider="ollama")
         with _loaded_config(cfg, omit=("FISH_EMB_KEY",)) as loaded:
@@ -255,6 +307,31 @@ class TestEmbeddingProtocol(unittest.TestCase):
             health = service.health(deep=True)
         self.assertEqual(post.call_count, 2)
         self.assertTrue(health["embedding_probe"]["ok"])
+
+    def test_deep_probe_uses_30_second_ttl(self):
+        cfg = _bundle_config(embedding_provider="ollama")
+        with _loaded_config(cfg, omit=("FISH_EMB_KEY",)) as loaded:
+            clock = {"now": 100.0}
+            vector = np.zeros((1, 768), dtype=np.float64)
+            vector[0, 0] = 1.0
+            with mock.patch.object(api.time, "time", side_effect=lambda: clock["now"]):
+                service = api.FishService(loaded)
+                service.emb.retries = 0
+                # _post is a protocol-only upstream stand-in; vectors make no accuracy claim.
+                with mock.patch.object(service.emb, "_post", return_value=vector) as post:
+                    first = service.health(deep=True)
+                    self.assertTrue(first["embedding_probe"]["ok"])
+                    self.assertEqual(post.call_count, 1)
+
+                    clock["now"] = 129.999
+                    cached = service.health(deep=True)
+                    self.assertTrue(cached["embedding_probe"]["ok"])
+                    self.assertEqual(post.call_count, 1)
+
+                    clock["now"] = 130.001
+                    refreshed = service.health(deep=True)
+                    self.assertTrue(refreshed["embedding_probe"]["ok"])
+                    self.assertEqual(post.call_count, 2)
 
     def test_deep_probe_reports_degraded_on_upstream_failure(self):
         cfg = _bundle_config(embedding_provider="ollama")
@@ -273,10 +350,23 @@ class TestEmbeddingProtocol(unittest.TestCase):
         cfg = _bundle_config(embedding_provider="ollama")
         with _loaded_config(cfg, omit=("FISH_EMB_KEY",)) as loaded:
             health = api.FishService(loaded).health()
+        self.assertEqual(health["status"], "ok")
         self.assertTrue({"status", "version", "uptime_s", "model", "load_s",
                          "embedding", "requests"}.issubset(health))
         self.assertTrue({"loaded", "tag", "dim", "trees", "max_depth",
                          "path", "threshold_recommended"}.issubset(health["model"]))
+
+
+class TestAccessLogging(unittest.TestCase):
+    def test_query_string_is_redacted(self):
+        handler = object.__new__(api.Handler)
+        handler.command = "GET"
+        handler.path = "/health?token=private-query-value"
+        output = io.StringIO()
+        with mock.patch.object(api.sys, "stderr", output):
+            handler.log_message("ignored format", "ignored argument")
+        self.assertIn("GET /health", output.getvalue())
+        self.assertNotIn("private-query-value", output.getvalue())
 
 
 class MockEmbeddingHandler(BaseHTTPRequestHandler):
@@ -330,9 +420,14 @@ class TestServerProcessProtocolSmoke(unittest.TestCase):
                 stderr=subprocess.PIPE, text=True, env=env)
             base = f"http://127.0.0.1:{api_port}"
             try:
-                health = self._wait_for_health(process, base)
+                health_status, health = self._wait_for_health(process, base)
+                self.assertEqual(health_status, 200)
                 self.assertEqual(health["status"], "ok")
                 self.assertTrue(health["model"]["loaded"])
+                self.assertTrue({"status", "version", "uptime_s", "model", "load_s",
+                                 "embedding", "requests"}.issubset(health))
+                self.assertTrue({"loaded", "tag", "dim", "trees", "max_depth", "path",
+                                 "threshold_recommended"}.issubset(health["model"]))
                 self.assertEqual(health["embedding"]["provider"], "openai")
                 self.assertTrue(health["embedding"]["model_matches_bundle"])
 
@@ -343,12 +438,15 @@ class TestServerProcessProtocolSmoke(unittest.TestCase):
                              "X-API-Key": "test-service-key"},
                     method="POST")
                 with urllib.request.urlopen(request, timeout=3) as resp:
+                    self.assertEqual(resp.status, 200)
                     result = json.load(resp)
+                self.assertTrue({"results", "warnings", "_timing"}.issubset(result))
                 self.assertEqual(result["results"][0]["id"], "c1")
                 self.assertEqual(result["results"][0]["model"], "semantic_lgb")
+                self.assertTrue({"id", "p_fish", "model"}.issubset(result["results"][0]))
                 self.assertTrue(0.0 <= result["results"][0]["p_fish"] <= 1.0)
                 self.assertEqual(result["warnings"], [])
-                self.assertIn("server_ms", result["_timing"])
+                self.assertTrue({"embed_ms", "total_ms", "server_ms"}.issubset(result["_timing"]))
                 self.assertEqual(len(MockEmbeddingHandler.requests), 1)
 
                 unauth = urllib.request.Request(
@@ -411,7 +509,7 @@ class TestServerProcessProtocolSmoke(unittest.TestCase):
                     f"server exited before health check (exit={process.returncode})\n{stdout}\n{stderr}")
             try:
                 with urllib.request.urlopen(base + "/health", timeout=0.5) as resp:
-                    return json.load(resp)
+                    return resp.status, json.load(resp)
             except (OSError, urllib.error.URLError) as exc:
                 last_error = exc
                 time.sleep(0.05)

@@ -298,7 +298,8 @@ class EmbeddingClient:
                     indexed.sort(key=lambda item: item[0])
                     vectors = [vector for _, vector in indexed]
                     arr = np.asarray(vectors, dtype=np.float64)
-                except (KeyError, TypeError, ValueError, UnicodeError, json.JSONDecodeError):
+                except (KeyError, TypeError, ValueError, UnicodeError, OverflowError,
+                        json.JSONDecodeError):
                     raise EmbeddingProtocolError("embedding upstream returned an invalid response") from None
                 if arr.shape != (len(texts), CLASSIFIER_EMBEDDING_DIM):
                     raise EmbeddingProtocolError(
@@ -323,7 +324,7 @@ class EmbeddingClient:
             except EmbeddingProtocolError:
                 raise
             except Exception:
-                last_err = EmbeddingProtocolError("embedding upstream returned an invalid response")
+                raise EmbeddingProtocolError("embedding upstream returned an invalid response") from None
             if attempt < self.retries:
                 time.sleep(0.5 * (attempt + 1))
         raise EmbeddingError(f"{last_err} after {self.retries} retries") from None
@@ -365,9 +366,22 @@ class EmbeddingClient:
 
 
 def l2_normalize(arr: np.ndarray) -> np.ndarray:
-    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    # Keep normal-range arithmetic unchanged; rescale only overflow/underflow rows.
+    with np.errstate(over="ignore", under="ignore"):
+        norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    unstable = (~np.isfinite(norms[:, 0])
+                | (norms[:, 0] < np.sqrt(np.finfo(np.float64).tiny)))
     norms[norms == 0] = 1.0
-    return arr / norms
+    result = arr / norms
+    if unstable.any():
+        rows = arr[unstable]
+        scales = np.max(np.abs(rows), axis=1, keepdims=True)
+        scales[scales == 0] = 1.0  # Preserve the existing zero-vector contract.
+        scaled = rows / scales
+        scaled_norms = np.linalg.norm(scaled, axis=1, keepdims=True)
+        scaled_norms[scaled_norms == 0] = 1.0
+        result[unstable] = scaled / scaled_norms
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -394,6 +408,12 @@ class SemanticModel:
                 f"cannot load a valid classifier bundle from {path}: {type(exc).__name__}") from None
         self.embedding_model = self.meta.get("emb_model")
         self.embedding_convention = self.meta.get("emb_convention")
+        if self.meta.get("l2") is not True:
+            raise ConfigurationError("classifier bundle meta.l2 must be true")
+        for field in ("dim", "n_features"):
+            if field in self.meta and self.meta[field] != CLASSIFIER_EMBEDDING_DIM:
+                raise ConfigurationError(
+                    f"classifier bundle meta.{field} must be {CLASSIFIER_EMBEDDING_DIM}")
         if self.dim != CLASSIFIER_EMBEDDING_DIM:
             raise ConfigurationError(
                 f"classifier bundle dimension {self.dim} != {CLASSIFIER_EMBEDDING_DIM}")
