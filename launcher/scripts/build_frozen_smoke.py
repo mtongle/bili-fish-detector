@@ -53,6 +53,7 @@ for path in (ROOT / 'embedded/fish_embedded').rglob('*'):
 datas += collect_data_files('certifi', includes=['cacert.pem'])
 binaries = []
 hiddenimports = collect_submodules('fish_launcher') + collect_submodules('fish_embedded')
+hiddenimports += ['tkinter', 'tkinter.ttk', 'tkinter.messagebox']
 for package in ('numpy', 'onnxruntime', 'tokenizers'):
     package_data, package_binaries, package_imports = collect_all(package)
     datas += package_data
