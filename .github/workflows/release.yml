@@ -15,6 +15,10 @@ on:
         description: Create the GitHub release as a draft
         type: boolean
         default: true
+      tag:
+        description: Existing tag to attach when run manually
+        type: string
+        default: v0.1
 
 permissions:
   contents: write
@@ -122,6 +126,7 @@ jobs:
     env:
       INCLUDE_PLUGINS: ${{ github.event_name != 'workflow_dispatch' || inputs.include_plugins }}
       DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
@@ -165,7 +170,6 @@ jobs:
         run: cd release && sha256sum -c SHA256SUMS
       - name: Create the GitHub release
         run: |
-          args=("$GITHUB_REF_NAME" --title "fish-detector $GITHUB_REF_NAME"
-                --notes-file RELEASE_NOTES.md --verify-tag)
+          args=("$TAG" --title "fish-detector $TAG" --notes-file RELEASE_NOTES.md --target "$(git rev-parse HEAD)")
           if [ "$DRAFT" = "true" ]; then args+=(--draft); fi
           gh release create "${args[@]}" release/*

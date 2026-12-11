@@ -24,7 +24,7 @@
    - Windows：双击 `start.bat`（可能出现 SmartScreen 提示）
    - Linux：`./start.sh`
 4. 首次启动会在用户数据目录（macOS/Linux：`~/.fish-detector`，Windows：`%LOCALAPPDATA%\fish-detector`）生成服务 API Key，并按终端或设置窗口的提示选择 provider。
-5. 检查：`status.command` / `status.bat` / `status.sh`（或 `fish-detector status --json`）。`api_ready` 与 `embedding_ready` 都为 true 才能稳定评分；浅层 `/health` 200 不代表 embedding 可用。
+5. 检查：在包目录运行 `./fish-detector status --json`（Windows：`fish-detector.exe status --json`）。`api_ready` 与 `embedding_ready` 都为 true 才能稳定评分；浅层 `/health` 200 不代表 embedding 可用。
 6. 停止：`stop.command` / `stop.bat` / `stop.sh`。
 
 未签名/未公证：当前没有 Windows 代码签名或 Apple 公证凭据。系统可能显示“未知开发者/未验证发布者”。本项目不指导绕过系统安全设置；如组织策略禁止未签名软件，请不要安装。
