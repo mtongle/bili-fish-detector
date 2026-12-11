@@ -1,6 +1,8 @@
 # 大肥鱼评论打分器（fish-detector）
 
-独立部署包：输入 B 站评论 JSON（单条）或 JSONL（批量），输出：
+> **部署状态**：跨平台打包入口与部署说明见 [PACKAGING.md](PACKAGING.md)。统一 launcher 尚未进入当前基线，因此当前分支没有可下载的最终原生包或 Docker 镜像；旧版源码直启示例仅供开发/内部冒烟，不是用户安装入口。
+
+源码打分器：输入 B 站评论 JSON（单条）或 JSONL（批量），输出：
 
 ```json
 {"id": "322720128353", "p_fish": 0.000728}
@@ -34,7 +36,9 @@
 - 可选（SVC 备份头）：`scikit-learn` + `joblib`
 - 能访问 new-api（默认 `http://new-api:3000/v1`）
 
-## 安装（三步）
+## 源码 CLI 安装（三步）
+
+以下步骤用于源码 CLI，不是跨平台 HTTP 服务包的安装方法；服务部署状态和用户包入口见 [PACKAGING.md](PACKAGING.md)。
 
 ```bash
 # 1. 安装依赖

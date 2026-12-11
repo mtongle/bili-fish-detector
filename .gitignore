@@ -15,4 +15,6 @@ embedded/.cache/
 embedded/assets/models/
 embedded/build/
 embedded/dist/
+/build/
+/dist/
 *.egg-info/

@@ -1,0 +1,72 @@
+name: Packaging smoke
+
+on:
+  pull_request:
+  push:
+    branches:
+      - mtongle/fish-packaging
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-internal-smoke:
+    name: Internal PyInstaller smoke (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+          - name: macos-arm64
+            os: macos-14
+          - name: macos-x64
+            os: macos-13
+          - name: linux-x64
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install internal smoke dependencies
+        run: python -m pip install -r packaging/requirements-smoke.txt
+      - name: Build one-folder internal API smoke bundle
+        run: >-
+          python -m PyInstaller --noconfirm --clean
+          --distpath "$RUNNER_TEMP/fish detector smoke dist"
+          --workpath "$RUNNER_TEMP/fish detector smoke build"
+          packaging/internal/server_smoke.spec
+      - name: Start bundle and verify health, auth, and score
+        run: >-
+          python packaging/internal/smoke.py
+          --bundle "$RUNNER_TEMP/fish detector smoke dist/fish-server-internal-smoke"
+      - name: Record checksum and source SHA
+        run: |
+          checksum="$RUNNER_TEMP/fish detector smoke dist/fish-server-internal-smoke-SHA256SUMS"
+          {
+            printf 'Internal dry-run only: %s\n\n' "$GITHUB_SHA"
+            printf 'Source SHA: %s\n\n' "$GITHUB_SHA"
+            printf 'SHA256SUMS follows:\n\n'
+            cat "$checksum"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  docker-internal-smoke:
+    name: Internal Docker API smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build, start, score, and clean up internal Docker services
+        run: python packaging/internal/docker_smoke.py

@@ -86,7 +86,9 @@ curl -s http://127.0.0.1:8790/v1/score \
 
 ## 部署
 
-### 方式一：本机直接跑（三步）
+> **部署入口状态**：本页后续的直接运行/旧 Compose 示例来自原始源码部署方式。跨平台用户部署统一走 [PACKAGING.md](../PACKAGING.md) 中的 launcher 包装。当前基线还没有统一 launcher，因此这些命令只可用于开发和内部 API 冒烟，不能视为已交付的一键包。
+
+### 开发态内部冒烟：本机直接跑
 
 ```bash
 # 1) 装依赖
@@ -106,7 +108,7 @@ python server/server_api.py
 python server/verify_consistency.py --api-key "$FISH_API_KEY" --n 100
 ```
 
-### 方式二：Docker Compose（三步）
+### 开发态旧 Compose 冒烟（不是用户 Compose）
 
 ```bash
 # 1) 准备密钥文件（server/secrets/ 已被 .gitignore 忽略）
@@ -128,7 +130,7 @@ curl -s localhost:8790/v1/score -H "X-API-Key: <调用方-key>" \
 > 模型与 `embedded/fish_embedded/trees.py` 随镜像打进 `/app/`。不想用文件挂载时，
 > 直接 `FISH_EMB_KEY=xxx FISH_API_KEY=yyy docker compose ... up -d` 即可，`secrets/` 留空。
 
-### 配置项（`server/config.example.json`，均可用环境变量覆盖）
+### 旧服务端基线配置项（仅描述当前未修改的 server API）
 
 | 配置 | 环境变量 | 默认 |
 |---|---|---|
