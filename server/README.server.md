@@ -53,7 +53,8 @@ LightGBM 31/300，纯 numpy 树推理），**单模型、无 `use_level` / `appl
 
 不鉴权（供容器 healthcheck）。返回模型加载状态、维度、树数量、嵌入配置、缓存条数。它表示 HTTP liveness 与模型 bundle 已加载，不证明 embedding provider 可用。
 
-`GET /health?deep=1` 会实际调用一次嵌入服务（探测结果缓存 30s），失败时 `status` 变 `degraded`；这是 live embedding readiness probe。
+`GET /health?deep=1` 会实际调用一次嵌入服务并绕过向量 LRU；探测结果缓存 30s，
+失败时 `status` 变 `degraded`。这是 live embedding readiness probe。
 
 ```json
 {
@@ -64,8 +65,11 @@ LightGBM 31/300，纯 numpy 树推理），**单模型、无 `use_level` / `appl
             "max_depth": 14, "path": ".../model/semantic_lgb.json",
             "threshold_recommended": 0.9},
   "load_s": 0.03,
-  "embedding": {"api_base": "http://new-api:3000/v1",
-                "model": "embeddinggemma-2:latest", "batch_size": 32,
+  "embedding": {"provider": "openai", "api_base": "http://new-api:3000/v1",
+                "model": "embeddinggemma-2:latest",
+                "bundle_model": "embeddinggemma-2:latest",
+                "model_matches_bundle": true, "feature_convention": "gemma_bare",
+                "batch_size": 32,
                 "batch_delay_ms": 200, "cache_entries": 0},
   "requests": 0
 }
@@ -146,6 +150,22 @@ curl -s localhost:8790/v1/score -H "X-API-Key: <调用方-key>" \
 | 嵌入密钥 | `FISH_EMB_KEY` | `openai` 必填；`ollama` 可省略 |
 
 模型路径相对**包根目录**（Docker 内即 `/app`）。
+
+### Ollama OpenAI-compatible endpoint
+
+Ollama 可作为显式 provider 使用其 OpenAI-compatible API：设置
+`embedding_provider: "ollama"`（或 `FISH_EMB_PROVIDER=ollama`），并显式设置
+`api_base`/`FISH_API_BASE` 为以 `/v1` 结尾的 base，例如
+`http://127.0.0.1:11434/v1`。请求仍发往 `{api_base}/embeddings`，不会探测或改写路径。
+模型必须精确为 `embeddinggemma-2:latest`；tag 和 768 维输出满足调用协议，
+但不证明 Ollama 的向量与训练时 `gemma_bare` 特征语义等价。服务保留当前 classifier
+bundle，不会自动替换模型。
+`FISH_API_KEY` 始终必填；`FISH_EMB_KEY` 对 `openai` 必填，对 `ollama` 可省略，
+若提供则作为 Bearer token 发送。
+
+对 `openai` provider，若配置的 model tag 与 bundle 元数据不同，服务会继续启动，
+并在启动日志和 `/health` 的 `embedding.model_matches_bundle` 中显示不匹配；
+所有上游响应仍必须提供 768 维有限数值向量。
 
 ---
 

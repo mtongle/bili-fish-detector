@@ -13,7 +13,7 @@ GET  /health     模型加载状态（不鉴权，供容器 healthcheck）
 无 use_level / apply_veto / tone / 昵称 / 等级特征；旧参数会返回 400。
 
 鉴权：X-API-Key 头，密钥来自环境变量 FISH_API_KEY（可指向文件）。
-嵌入：服务端内调 new-api /embeddings，批 32、批间 200ms；key 来自 FISH_EMB_KEY。
+嵌入：服务端调用 OpenAI-compatible /embeddings；provider 由配置显式选择。
 
 只输出概率，不做判鱼/折叠建议。
 """
@@ -22,8 +22,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import json
 import os
+import signal
+import socket
 import sys
 import threading
 import time
@@ -33,6 +36,7 @@ import urllib.request
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import numpy as np
 
@@ -44,9 +48,14 @@ sys.path.insert(0, str(ROOT / "embedded"))
 from fish_embedded.trees import TreeEnsemble  # noqa: E402  # pyright: ignore[reportMissingImports]
 
 VERSION = "2.0.0"
+CLASSIFIER_EMBEDDING_MODEL = "embeddinggemma-2:latest"
+CLASSIFIER_EMBEDDING_CONVENTION = "gemma_bare"
+CLASSIFIER_EMBEDDING_DIM = 768
+CLASSIFIER_MAX_BODY_CHARS = 600
 DEFAULTS = {
+    "embedding_provider": "openai",
     "api_base": "http://new-api:3000/v1",
-    "embedding_model": "embeddinggemma-2:latest",
+    "embedding_model": CLASSIFIER_EMBEDDING_MODEL,
     "embedding_batch_size": 32,
     "embedding_batch_delay_ms": 200,
     "embedding_timeout_s": 60,
@@ -65,18 +74,95 @@ ROW_FIELDS = {"id": None, "text": ""}
 # ---------------------------------------------------------------------------
 # 配置 / 密钥
 # ---------------------------------------------------------------------------
-def _resolve_secret(value: str | None) -> str | None:
+def _resolve_secret(value: str | None, name: str) -> str | None:
     """环境变量既可直接是密钥，也可指向文件（docker secret）。"""
     if not value:
         return None
-    p = Path(value)
+    p = Path(value).expanduser()
     try:
-        if p.is_file():
+        if p.is_file() or value.startswith(("/", "~/", "./", "../")):
             txt = p.read_text(encoding="utf-8").strip()
             return txt or None
-    except OSError:
-        pass
+    except (OSError, UnicodeError) as exc:
+        raise ConfigurationError(f"{name} key file cannot be read ({type(exc).__name__})") from None
     return value.strip() or None
+
+
+class ConfigurationError(ValueError):
+    """A startup configuration value is missing or invalid."""
+
+
+def _validate_config(cfg: dict) -> None:
+    provider = cfg.get("embedding_provider")
+    if provider not in ("openai", "ollama"):
+        raise ConfigurationError("embedding_provider must be 'openai' or 'ollama'")
+
+    api_base = cfg.get("api_base")
+    if not isinstance(api_base, str) or not api_base.strip():
+        raise ConfigurationError("api_base must be a non-empty HTTP(S) URL")
+    api_base = api_base.strip()
+    try:
+        parsed = urlsplit(api_base)
+        # Accessing .port also validates malformed port numbers.
+        parsed_port = parsed.port
+    except ValueError:
+        raise ConfigurationError("api_base must be a valid HTTP(S) URL") from None
+    if (parsed.scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname
+            or any(ch.isspace() for ch in api_base)
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment):
+        raise ConfigurationError(
+            "api_base must be an HTTP(S) URL without credentials, query, or fragment")
+    if parsed_port == 0:
+        raise ConfigurationError("api_base port must be between 1 and 65535")
+    if provider == "ollama" and not parsed.path.endswith("/v1"):
+        raise ConfigurationError("ollama api_base must explicitly end with /v1")
+    cfg["api_base"] = api_base
+
+    model = cfg.get("embedding_model")
+    if not isinstance(model, str) or not model.strip():
+        raise ConfigurationError("embedding_model must be a non-empty model tag")
+    if provider == "ollama" and model != CLASSIFIER_EMBEDDING_MODEL:
+        raise ConfigurationError(
+            f"ollama requires embedding_model={CLASSIFIER_EMBEDDING_MODEL!r} for this classifier")
+
+    model_path = cfg.get("_model_path")
+    if not model_path or not Path(model_path).is_file():
+        raise ConfigurationError("model_path must point to an existing classifier bundle file")
+
+    if not cfg.get("_api_key"):
+        raise ConfigurationError("missing FISH_API_KEY (service API key)")
+    if provider == "openai" and not cfg.get("_emb_key"):
+        raise ConfigurationError("missing FISH_EMB_KEY for the openai embedding provider")
+    for name, key in (("FISH_API_KEY", "_api_key"), ("FISH_EMB_KEY", "_emb_key")):
+        if cfg.get(key) and (not cfg[key].isascii() or any(ord(ch) < 32 or ord(ch) == 127
+                                                        for ch in cfg[key])):
+            raise ConfigurationError(f"{name} must contain printable ASCII characters")
+
+    for name, minimum in (("embedding_batch_size", 1), ("embedding_timeout_s", 1),
+                          ("max_comments", 1)):
+        try:
+            value = int(cfg[name])
+        except (KeyError, TypeError, ValueError):
+            raise ConfigurationError(f"{name} must be an integer >= {minimum}") from None
+        if value < minimum:
+            raise ConfigurationError(f"{name} must be an integer >= {minimum}")
+    for name, minimum in (("embedding_retries", 0), ("embedding_cache_size", 0),
+                          ("embedding_batch_delay_ms", 0)):
+        try:
+            value = int(cfg[name])
+        except (KeyError, TypeError, ValueError):
+            raise ConfigurationError(f"{name} must be an integer >= {minimum}") from None
+        if value < minimum:
+            raise ConfigurationError(f"{name} must be an integer >= {minimum}")
+    if not isinstance(cfg.get("host"), str) or not cfg["host"].strip():
+        raise ConfigurationError("host must be a non-empty string")
+    try:
+        port = int(cfg["port"])
+    except (KeyError, TypeError, ValueError):
+        raise ConfigurationError("port must be an integer from 1 to 65535") from None
+    if not 1 <= port <= 65535:
+        raise ConfigurationError("port must be an integer from 1 to 65535")
 
 
 def load_config() -> dict:
@@ -87,12 +173,20 @@ def load_config() -> dict:
         if alt.exists():
             cfg_path = alt
     if cfg_path.exists():
-        cfg.update(json.loads(cfg_path.read_text(encoding="utf-8")))
+        try:
+            loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise ConfigurationError(
+                f"cannot read configuration file {cfg_path}: {type(exc).__name__}") from None
+        if not isinstance(loaded, dict):
+            raise ConfigurationError("configuration file root must be a JSON object")
+        cfg.update(loaded)
         cfg["_config_path"] = str(cfg_path)
     else:
         cfg["_config_path"] = None
 
     env_map = {
+        "FISH_EMB_PROVIDER": ("embedding_provider", str),
         "FISH_API_BASE": ("api_base", str),
         "FISH_EMB_MODEL": ("embedding_model", str),
         "FISH_HOST": ("host", str),
@@ -101,14 +195,20 @@ def load_config() -> dict:
         "FISH_MAX_COMMENTS": ("max_comments", int),
     }
     for env, (key, cast) in env_map.items():
-        if os.environ.get(env):
-            cfg[key] = cast(os.environ[env])
+        if env in os.environ and (env == "FISH_EMB_PROVIDER" or os.environ[env]):
+            try:
+                cfg[key] = cast(os.environ[env])
+            except (TypeError, ValueError):
+                raise ConfigurationError(f"{env} has an invalid value") from None
 
-    p = Path(cfg["model_path"])
+    if not isinstance(cfg.get("model_path"), str) or not cfg["model_path"].strip():
+        raise ConfigurationError("model_path must be a non-empty path")
+    p = Path(cfg["model_path"]).expanduser()
     cfg["_model_path"] = str(p if p.is_absolute() else (ROOT / p).resolve())
 
-    cfg["_emb_key"] = _resolve_secret(os.environ.get("FISH_EMB_KEY"))
-    cfg["_api_key"] = _resolve_secret(os.environ.get("FISH_API_KEY"))
+    cfg["_emb_key"] = _resolve_secret(os.environ.get("FISH_EMB_KEY"), "FISH_EMB_KEY")
+    cfg["_api_key"] = _resolve_secret(os.environ.get("FISH_API_KEY"), "FISH_API_KEY")
+    _validate_config(cfg)
     return cfg
 
 
@@ -119,11 +219,16 @@ class EmbeddingError(RuntimeError):
     pass
 
 
+class EmbeddingProtocolError(EmbeddingError):
+    pass
+
+
 class EmbeddingClient:
-    """new-api /embeddings 客户端：批 32、批间 200ms、重试、LRU 缓存。"""
+    """OpenAI-compatible /embeddings client with retries and an LRU cache."""
 
     def __init__(self, cfg: dict):
         self.api_base = str(cfg["api_base"]).rstrip("/")
+        self.provider = cfg["embedding_provider"]
         self.model = cfg["embedding_model"]
         self.batch_size = max(1, int(cfg["embedding_batch_size"]))
         self.delay_s = max(0.0, float(cfg["embedding_batch_delay_ms"]) / 1000.0)
@@ -133,8 +238,8 @@ class EmbeddingClient:
         self._cache: OrderedDict[str, np.ndarray] = OrderedDict()
         self._cache_max = max(0, int(cfg.get("embedding_cache_size", 4096)))
         self._lock = threading.Lock()
-        if not self.key:
-            raise SystemExit("缺少嵌入 key：设置 FISH_EMB_KEY（可直接是 key 或 key 文件路径）")
+        if self.provider == "openai" and not self.key:
+            raise ConfigurationError("missing FISH_EMB_KEY for the openai embedding provider")
 
     # -- cache -------------------------------------------------------------
     def _cache_key(self, text: str) -> str:
@@ -157,36 +262,85 @@ class EmbeddingClient:
                 self._cache.popitem(last=False)
 
     # -- http --------------------------------------------------------------
-    def _post(self, texts: list[str]) -> list[list[float]]:
+    def _post(self, texts: list[str]) -> np.ndarray:
         url = self.api_base + "/embeddings"
         payload = json.dumps({"model": self.model, "input": texts}).encode("utf-8")
         last_err = None
         for attempt in range(self.retries + 1):
             try:
+                headers = {"Content-Type": "application/json"}
+                if self.key:
+                    headers["Authorization"] = "Bearer " + self.key
                 req = urllib.request.Request(
                     url, data=payload,
-                    headers={"Content-Type": "application/json",
-                             "Authorization": "Bearer " + self.key},
+                    headers=headers,
                 )
                 with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                    data = json.load(resp)
-                items = sorted(data["data"], key=lambda x: x["index"])
-                if len(items) != len(texts):
-                    raise RuntimeError(f"返回条数 {len(items)} != 请求 {len(texts)}")
-                return [it["embedding"] for it in items]
-            except Exception as exc:  # noqa: BLE001
-                last_err = exc
-                if attempt < self.retries:
-                    time.sleep(0.5 * (attempt + 1))
-        raise EmbeddingError(f"embedding 请求失败（重试 {self.retries} 次）：{last_err}")
+                    raw = resp.read()
+                try:
+                    data = json.loads(raw)
+                    items = data["data"]
+                    if not isinstance(items, list) or len(items) != len(texts):
+                        raise ValueError("embedding count mismatch")
+                    indexed = []
+                    seen = set()
+                    for item in items:
+                        if not isinstance(item, dict):
+                            raise ValueError("embedding item is not an object")
+                        index = item["index"]
+                        if isinstance(index, bool) or not isinstance(index, int):
+                            raise ValueError("embedding index is invalid")
+                        if index < 0 or index >= len(texts) or index in seen:
+                            raise ValueError("embedding index is out of range or duplicated")
+                        seen.add(index)
+                        indexed.append((index, item["embedding"]))
+                    if seen != set(range(len(texts))):
+                        raise ValueError("embedding index set is incomplete")
+                    indexed.sort(key=lambda item: item[0])
+                    vectors = [vector for _, vector in indexed]
+                    arr = np.asarray(vectors, dtype=np.float64)
+                except (KeyError, TypeError, ValueError, UnicodeError, OverflowError,
+                        json.JSONDecodeError):
+                    raise EmbeddingProtocolError("embedding upstream returned an invalid response") from None
+                if arr.shape != (len(texts), CLASSIFIER_EMBEDDING_DIM):
+                    raise EmbeddingProtocolError(
+                        f"embedding upstream returned shape {arr.shape}; expected ({len(texts)}, {CLASSIFIER_EMBEDDING_DIM})")
+                if not np.isfinite(arr).all():
+                    raise EmbeddingProtocolError("embedding upstream returned non-finite values")
+                return arr
+            except urllib.error.HTTPError as exc:
+                last_err = EmbeddingError(f"embedding upstream HTTP error (status {exc.code})")
+            except http.client.IncompleteRead:
+                last_err = EmbeddingError("embedding upstream response was truncated")
+            except http.client.HTTPException:
+                last_err = EmbeddingError("embedding upstream HTTP transport error")
+            except (socket.timeout, TimeoutError) as exc:
+                last_err = EmbeddingError("embedding upstream timed out")
+            except urllib.error.URLError as exc:
+                if isinstance(exc.reason, (socket.timeout, TimeoutError)):
+                    last_err = EmbeddingError("embedding upstream timed out")
+                else:
+                    last_err = EmbeddingError("embedding upstream network error")
+            except (ConnectionError, OSError) as exc:
+                if isinstance(exc, (socket.timeout, TimeoutError)):
+                    last_err = EmbeddingError("embedding upstream timed out")
+                else:
+                    last_err = EmbeddingError("embedding upstream network error")
+            except EmbeddingProtocolError:
+                raise
+            except Exception:
+                raise EmbeddingProtocolError("embedding upstream returned an invalid response") from None
+            if attempt < self.retries:
+                time.sleep(0.5 * (attempt + 1))
+        raise EmbeddingError(f"{last_err} after {self.retries} retries") from None
 
     # -- public ------------------------------------------------------------
-    def embed(self, texts: list[str]) -> np.ndarray:
+    def embed(self, texts: list[str], *, use_cache: bool = True) -> np.ndarray:
         """返回 L2 归一化后的 (n, 768) float64。"""
         vecs: list[np.ndarray | None] = [None] * len(texts)
         todo: list[int] = []
         for i, t in enumerate(texts):
-            v = self._cache_get(self._cache_key(t))
+            v = self._cache_get(self._cache_key(t)) if use_cache else None
             if v is None:
                 todo.append(i)
             else:
@@ -195,12 +349,12 @@ class EmbeddingClient:
         for start in range(0, len(todo), self.batch_size):
             idxs = todo[start:start + self.batch_size]
             batch = [texts[i] for i in idxs]
-            out = self._post(batch)
-            arr = np.asarray(out, dtype=np.float64)
+            arr = self._post(batch)
             arr = l2_normalize(arr)
             for j, i in enumerate(idxs):
                 vecs[i] = arr[j]
-                self._cache_put(self._cache_key(texts[i]), arr[j])
+                if use_cache:
+                    self._cache_put(self._cache_key(texts[i]), arr[j])
             if start + self.batch_size < len(todo):
                 time.sleep(self.delay_s)
 
@@ -211,14 +365,31 @@ class EmbeddingClient:
 
     def probe(self) -> dict:
         t0 = time.time()
-        self.embed(["health"])
+        # A readiness probe must reach the upstream even if "health" is cached.
+        self.embed(["health"], use_cache=False)
         return {"ok": True, "latency_ms": round((time.time() - t0) * 1000, 1)}
 
 
 def l2_normalize(arr: np.ndarray) -> np.ndarray:
-    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    # The classifier bundle requires every input row to be an L2 unit vector.
+    if np.any(np.all(arr == 0, axis=1)):
+        raise EmbeddingProtocolError("embedding upstream returned a zero vector")
+    # Keep normal-range arithmetic unchanged; rescale only overflow/underflow rows.
+    with np.errstate(over="ignore", under="ignore"):
+        norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    unstable = (~np.isfinite(norms[:, 0])
+                | (norms[:, 0] < np.sqrt(np.finfo(np.float64).tiny)))
     norms[norms == 0] = 1.0
-    return arr / norms
+    result = arr / norms
+    if unstable.any():
+        rows = arr[unstable]
+        scales = np.max(np.abs(rows), axis=1, keepdims=True)
+        scales[scales == 0] = 1.0
+        scaled = rows / scales
+        scaled_norms = np.linalg.norm(scaled, axis=1, keepdims=True)
+        scaled_norms[scaled_norms == 0] = 1.0
+        result[unstable] = scaled / scaled_norms
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -229,15 +400,39 @@ class SemanticModel:
 
     def __init__(self, path: str):
         self.path = path
-        d = json.loads(Path(path).read_text(encoding="utf-8"))
-        self.trees = TreeEnsemble.from_dict(d)
-        self.meta = dict(d.get("meta") or {})
-        self.thresholds = dict(d.get("thresholds") or {})
-        self.metrics = dict(d.get("metrics") or {})
-        self.dim = self.trees.n_features
-        self.max_body_chars = int(self.meta.get("max_body_chars", 600))
-        if self.dim != 768:
-            raise SystemExit(f"树维度 {self.dim} != 768")
+        try:
+            d = json.loads(Path(path).read_text(encoding="utf-8"))
+            if not isinstance(d, dict):
+                raise ValueError("bundle root must be an object")
+            self.trees = TreeEnsemble.from_dict(d)
+            self.meta = dict(d.get("meta") or {})
+            self.thresholds = dict(d.get("thresholds") or {})
+            self.metrics = dict(d.get("metrics") or {})
+            self.dim = self.trees.n_features
+            bundle_max_body_chars = int(self.meta.get("max_body_chars", CLASSIFIER_MAX_BODY_CHARS))
+        except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError,
+                OverflowError) as exc:
+            raise ConfigurationError(
+                f"cannot load a valid classifier bundle from {path}: {type(exc).__name__}") from None
+        self.embedding_model = self.meta.get("emb_model")
+        self.embedding_convention = self.meta.get("emb_convention")
+        if self.meta.get("l2") is not True:
+            raise ConfigurationError("classifier bundle meta.l2 must be true")
+        for field in ("dim", "n_features"):
+            if field in self.meta and self.meta[field] != CLASSIFIER_EMBEDDING_DIM:
+                raise ConfigurationError(
+                    f"classifier bundle meta.{field} must be {CLASSIFIER_EMBEDDING_DIM}")
+        if self.dim != CLASSIFIER_EMBEDDING_DIM:
+            raise ConfigurationError(
+                f"classifier bundle dimension {self.dim} != {CLASSIFIER_EMBEDDING_DIM}")
+        if self.embedding_model != CLASSIFIER_EMBEDDING_MODEL:
+            raise ConfigurationError("classifier bundle embedding model metadata is not the supported canonical tag")
+        if self.embedding_convention != CLASSIFIER_EMBEDDING_CONVENTION:
+            raise ConfigurationError("classifier bundle embedding convention is not gemma_bare")
+        if bundle_max_body_chars != CLASSIFIER_MAX_BODY_CHARS:
+            raise ConfigurationError(
+                f"classifier bundle max_body_chars {bundle_max_body_chars} != {CLASSIFIER_MAX_BODY_CHARS}")
+        self.max_body_chars = CLASSIFIER_MAX_BODY_CHARS
         self.tag = "semantic_lgb"
 
     def predict(self, E: np.ndarray) -> np.ndarray:
@@ -269,6 +464,9 @@ class FishService:
         t0 = time.time()
         self.model = SemanticModel(cfg["_model_path"])
         self.load_s = round(time.time() - t0, 2)
+        if cfg["embedding_provider"] == "ollama" and self.model.embedding_model != cfg["embedding_model"]:
+            raise ConfigurationError("ollama embedding_model does not match classifier bundle metadata")
+        self.model_matches_bundle = self.model.embedding_model == cfg["embedding_model"]
         self.emb = EmbeddingClient(cfg)
         self._probe_cache = {"ts": 0.0, "data": None}
         self._probe_lock = threading.Lock()
@@ -305,7 +503,11 @@ class FishService:
                 "threshold_recommended": self.model.meta.get("threshold_recommended"),
             },
             "load_s": self.load_s,
-            "embedding": {"api_base": self.emb.api_base, "model": self.emb.model,
+            "embedding": {"provider": self.emb.provider,
+                          "api_base": self.emb.api_base, "model": self.emb.model,
+                          "bundle_model": self.model.embedding_model,
+                          "model_matches_bundle": self.model_matches_bundle,
+                          "feature_convention": self.model.embedding_convention,
                           "batch_size": self.emb.batch_size,
                           "batch_delay_ms": int(self.emb.delay_s * 1000),
                           "cache_entries": len(self.emb._cache)},
@@ -372,7 +574,10 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def log_message(self, fmt, *args):  # 精简访问日志
-        sys.stderr.write("[%s] %s\n" % (time.strftime("%H:%M:%S"), fmt % args))
+        # Do not write query strings (which may contain credentials) to access logs.
+        path = urlsplit(self.path).path
+        sys.stderr.write("[%s] %s %s\n" %
+                         (time.strftime("%H:%M:%S"), self.command, path))
 
     # -- routes ------------------------------------------------------------
     def do_GET(self):  # noqa: N802
@@ -457,18 +662,34 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     global SERVICE, CFG
-    CFG = load_config()
-    if not CFG.get("_api_key"):
-        raise SystemExit("缺少服务密钥：设置 FISH_API_KEY（可直接是 key 或 key 文件路径）")
-    SERVICE = FishService(CFG)
+    try:
+        CFG = load_config()
+        SERVICE = FishService(CFG)
+    except (ConfigurationError, ValueError, OSError) as exc:
+        raise SystemExit(f"startup failed: {exc}") from None
+    if not SERVICE.model_matches_bundle:
+        print(
+            "WARNING: configured embedding model "
+            f"{CFG['embedding_model']!r} does not match classifier bundle metadata "
+            f"{SERVICE.model.embedding_model!r}",
+            file=sys.stderr, flush=True)
     host, port = CFG["host"], int(CFG["port"])
-    httpd = ThreadingHTTPServer((host, port), Handler)
+    try:
+        httpd = ThreadingHTTPServer((host, port), Handler)
+    except OSError as exc:
+        raise SystemExit(f"startup failed: cannot bind HTTP server ({type(exc).__name__})") from None
     httpd.daemon_threads = True
     print(f"fish-detector server {VERSION} listening on {host}:{port}", flush=True)
     print(f"  config      : {CFG.get('_config_path')}", flush=True)
     print(f"  model       : {CFG['_model_path']} "
           f"({SERVICE.model.trees.n_trees} trees)", flush=True)
-    print(f"  embedding   : {CFG['api_base']} / {CFG['embedding_model']}", flush=True)
+    print(f"  embedding   : {CFG['embedding_provider']} / {CFG['api_base']}", flush=True)
+
+    def stop_server(signum, _frame):
+        # shutdown() waits for serve_forever and must run outside its main thread.
+        threading.Thread(target=httpd.shutdown, name="server-shutdown", daemon=True).start()
+
+    signal.signal(signal.SIGTERM, stop_server)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
