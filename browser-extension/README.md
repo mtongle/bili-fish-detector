@@ -4,7 +4,7 @@
 
 ## 安装
 
-1. 准备 Chrome 或 Edge 120 及以上版本。
+1. 目标兼容 Chrome 或 Edge 120 及以上版本；当前已实际 smoke 的环境是 macOS arm64 上的 Google Chrome for Testing 160.0.8195.19。Edge、Chrome 120 和其他平台尚未验证。
 2. 在浏览器地址栏打开 chrome://extensions（Edge 使用 edge://extensions），开启“开发者模式”。
 3. 选择“加载已解压的扩展程序”，并选择本项目构建出的 browser-extension/dist/unpacked 目录。
 4. 打开 B 站视频页；也可以从工具栏扩展图标进入设置。

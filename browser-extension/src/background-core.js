@@ -1,6 +1,30 @@
 (function (root) {
   'use strict';
   const C = root.BiliFishCore || require('./shared.js');
+  const MAX_RESPONSE_BYTES = 128 * 1024;
+  async function readBoundedText(response) {
+    const reader = response.body?.getReader?.();
+    if (!reader) C.fail('API_PROTOCOL');
+    const decoder = new TextDecoder('utf-8');
+    let byteCount = 0;
+    let text = '';
+    try {
+      while (true) {
+        const part = await reader.read();
+        if (part.done) break;
+        if (!(part.value instanceof Uint8Array)) C.fail('API_PROTOCOL');
+        byteCount += part.value.byteLength;
+        if (byteCount > MAX_RESPONSE_BYTES) C.fail('API_PROTOCOL');
+        text += decoder.decode(part.value, {stream: true});
+      }
+      return text + decoder.decode();
+    } catch (error) {
+      await reader.cancel().catch(() => {});
+      throw error;
+    } finally {
+      try { reader.releaseLock(); } catch {}
+    }
+  }
   function createService({storage, fetchImpl, extensionId, openOptions, notify = async () => {},
     makeRevision = () => crypto.randomUUID(), timeoutMs = C.TIMEOUT_MS}) {
     let config = {...C.DEFAULTS};
@@ -42,9 +66,8 @@
           C.fail(Object.hasOwn(C.errors, code) ? code : 'API_HTTP');
         }
         const contentLength = Number(response.headers.get('content-length'));
-        if (contentLength > 128 * 1024) C.fail('API_PROTOCOL');
-        const raw = await response.text();
-        if (raw.length > 128 * 1024) C.fail('API_PROTOCOL');
+        if (contentLength > MAX_RESPONSE_BYTES) C.fail('API_PROTOCOL');
+        const raw = await readBoundedText(response);
         let payload;
         try { payload = JSON.parse(raw); } catch { C.fail('API_PROTOCOL'); }
         const results = C.mapResults(payload, message.comments);
@@ -87,6 +110,6 @@
     }
     return {handle, ready};
   }
-  root.BiliFishBackground = {createService};
+  root.BiliFishBackground = {createService, readBoundedText, MAX_RESPONSE_BYTES};
   if (typeof module !== 'undefined') module.exports = {createService};
 })(globalThis);

@@ -163,11 +163,29 @@
       running = true; setStatus(`正在请求本机服务，最多 ${MAX_RUN} 条，每批 ${C.BATCH_SIZE} 条…`);
       const scores = new Map();
       try {
-        for (let i = 0; i < snapshot.length; i += C.BATCH_SIZE) {
-          if (token !== run || disposed || window.location.href !== expectedUrl) return;
-          const batch = snapshot.slice(i, i + C.BATCH_SIZE).map(item => ({id: item.id, text: Array.from(item.text).slice(0, C.TEXT_LIMIT).join('')}));
+        const isCurrentRun = () => token === run && !disposed && revision === expectedRevision &&
+          window.location.href === expectedUrl && pageUrl === expectedUrl;
+        const isLive = item => {
+          const current = records.get(item.record.parsed.element);
+          return current === item.record && current.id === item.id &&
+            current.parsed.text === item.text && current.parsed.element.isConnected;
+        };
+        let cursor = 0;
+        while (cursor < snapshot.length) {
+          if (!isCurrentRun()) return;
+          // Reconcile replaced/removed comments immediately before every request.
+          sync();
+          if (!isCurrentRun()) return;
+          const candidates = snapshot.slice(cursor, cursor + C.BATCH_SIZE);
+          cursor += C.BATCH_SIZE;
+          const live = candidates.filter(isLive);
+          if (!live.length) {
+            if (!snapshot.slice(cursor).some(isLive)) break;
+            continue;
+          }
+          const batch = live.map(item => ({id: item.id, text: Array.from(item.text).slice(0, C.TEXT_LIMIT).join('')}));
           const response = await send({type: 'SCORE', revision: expectedRevision, comments: batch});
-          if (token !== run || disposed || revision !== expectedRevision || window.location.href !== expectedUrl) return;
+          if (!isCurrentRun()) return;
           if (!response?.ok) { const error = new Error('score'); error.code = response?.code; throw error; }
           if (response.revision !== expectedRevision) C.fail('STALE');
           for (const result of C.mapResults(response, batch)) scores.set(result.id, result.p_fish);

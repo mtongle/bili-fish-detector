@@ -19,8 +19,15 @@ function makeService(fetchImpl, timeoutMs = 100) {
 }
 function response(body, status = 200) {
   const raw = JSON.stringify(body);
+  const bytes = new TextEncoder().encode(raw);
+  let offset = 0;
   return {ok: status >= 200 && status < 300, status,
-    headers: {get: name => name === 'content-length' ? String(raw.length) : null}, text: async () => raw};
+    headers: {get: name => name === 'content-length' ? String(bytes.byteLength) : null},
+    body: {getReader: () => ({read: async () => {
+      if (offset) return {done: true, value: undefined};
+      offset = bytes.byteLength;
+      return {done: false, value: bytes};
+    }, cancel: async () => {}, releaseLock: () => {}})}};
 }
 test('background alone sends the key in header and comments in bounded protocol body', async () => {
   let request;
@@ -63,6 +70,20 @@ test('401, 400, 413, 502, server errors, timeouts and offline failures map to sa
   assert.equal((await timeout.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'comment'}]}, sender)).code, 'API_TIMEOUT');
   const {service: badProtocol} = makeService(async () => response({results: [{id: 'someone-else', p_fish: .5}]}));
   assert.equal((await badProtocol.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'comment'}]}, sender)).code, 'API_PROTOCOL');
+});
+test('chunked responses without Content-Length stop at the byte cap and cancel the reader', async () => {
+  let cancelled = false;
+  const chunk = new Uint8Array(64 * 1024);
+  const {service} = makeService(async () => {
+    let index = 0;
+    return {ok: true, status: 200, headers: {get: () => null}, body: {getReader: () => ({
+      read: async () => index++ < 3 ? {done: false, value: chunk} : {done: true, value: undefined},
+      cancel: async () => { cancelled = true; }, releaseLock: () => {}
+    })}};
+  });
+  const result = await service.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'comment'}]}, sender);
+  assert.equal(result.code, 'API_PROTOCOL');
+  assert.equal(cancelled, true);
 });
 test('saving options changes revision, restores storage/key and aborts prior revision', async () => {
   let release;

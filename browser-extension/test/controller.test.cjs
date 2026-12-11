@@ -87,6 +87,26 @@ test('explicit scoring splits loaded comments into bounded batches and maps all 
   assert.equal(new Set(batches.flatMap(batch => batch.comments.map(comment => comment.id))).size, 40);
   assert.ok(h.controller.inspect().records.every(record => record.score === .5));
 });
+test('pending score batches drop comments removed during an earlier delayed batch', async t => {
+  const calls = [];
+  let releaseFirst;
+  const firstSent = new Promise(resolve => { releaseFirst = resolve; });
+  const h = harness({count: 40, replies: 0, send: async message => {
+    calls.push(message);
+    if (calls.length === 1) await firstSent;
+    return {ok: true, revision: message.revision, results: message.comments.map(comment => ({id: comment.id, p_fish: .5}))};
+  }}); t.after(h.close);
+  h.setConfig({aiEnabled: true});
+  const scoring = h.controller.scoreLoaded();
+  while (calls.length < 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (const element of h.fixture.comments.slice(32)) element.remove();
+  h.controller.sync();
+  releaseFirst();
+  await scoring;
+  const scoreCalls = calls.filter(call => call.type === 'SCORE');
+  assert.equal(scoreCalls.length, 1);
+  assert.equal(scoreCalls.flatMap(call => call.comments).some(comment => comment.text.includes('合成评论 33')), false);
+});
 test('API failures leave comments readable and render only a fixed diagnostic', async t => {
   const h = harness({count: 1, replies: 0, send: async () => ({ok: false, code: 'API_401', message: 'secret must not leak'})}); t.after(h.close);
   h.setConfig({aiEnabled: true});
