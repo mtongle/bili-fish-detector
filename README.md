@@ -1,6 +1,6 @@
 # 大肥鱼评论打分器（fish-detector）
 
-> **部署状态**：跨平台打包入口与部署说明见 [PACKAGING.md](PACKAGING.md)。统一 launcher 尚未进入当前基线，因此当前分支没有可下载的最终原生包或 Docker 镜像；旧版源码直启示例仅供开发/内部冒烟，不是用户安装入口。
+> **部署入口**：跨平台原生包、Docker Compose、外部 embedding endpoint 与可选本地模型的快速开始见 [PACKAGING.md](PACKAGING.md)。原生包通过 GitHub Actions 构建并提供带 source SHA 的 CI artifact；当前没有正式 release 或公开 Docker 镜像。
 
 源码打分器：输入 B 站评论 JSON（单条）或 JSONL（批量），输出：
 

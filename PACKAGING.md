@@ -12,13 +12,13 @@ HTTP API 契约由 server/server_api.py 定义：GET /health、带 X-API-Key 的
 
 ### 原生包
 
-发布矩阵为 Windows x64、macOS arm64、macOS x64、Linux x64。当前只提供带 packaging commit SHA 的 GitHub Actions artifact；下载对应平台目录，解压后通过 start.bat、start.command 或 start.sh 启动；通过对应的 stop.* 停止，通过 doctor.* 检查配置与运行环境。目录中的 Python runtime 和依赖由 PyInstaller one-folder 包提供，用户不需安装 Python、Node 或开发依赖。启动器会将状态、随机服务 API key、PID 与日志写到用户数据目录；安装目录可以只读，也可以包含空格或中文。
+构建目标为 Windows x64、macOS arm64、macOS x64、Linux x64。当前提供带 packaging commit SHA 的 GitHub Actions artifact，包可用性以对应 commit 的全部 checks 为准。下载 artifact 后，Windows 解压内层 zip，macOS/Linux 解压内层 tar.gz（保留可执行权限）；核对旁边的 `.sha256` 和包内 `SHA256SUMS`。通过 start.bat、start.command 或 start.sh 启动；通过对应的 stop.* 停止，通过 doctor.* 检查配置与运行环境。目录中的 Python runtime 和依赖由 PyInstaller one-folder 包提供，用户不需安装 Python、Node 或开发依赖。启动器会将状态、随机服务 API key、PID 与日志写到用户数据目录；安装目录可以只读，也可以包含空格或中文。
 
 ### Docker Compose
 
-Docker Engine 与 Docker Compose 是前置依赖。集成完成后，从仓库根目录执行：
+Docker Engine 与 Docker Compose 是前置依赖。先设置可达的 `FISH_API_BASE` 与 `FISH_EMB_KEY`（可为 key 文件路径，容器路径须可读），再从仓库根目录执行：
 
-    docker compose up --build -d
+    FISH_SOURCE_SHA="$(git rev-parse HEAD)" docker compose up --build -d
     docker compose logs -f fish-detector
     docker compose down
 
@@ -50,17 +50,21 @@ native launcher selector 使用 `FISH_EMBEDDING_PROVIDER`；API config key 是 `
 - `fish-detector status --json` 查看进程/API/embedding 状态，`doctor` 检查配置/provider，`stop` 优雅停止；日志、PID、key 路径由 launcher 管理。launcher provenance pin 记录在 `packaging/launcher-source.sha`，runtime pin 和 evidence pin 分别在对应 `packaging/*-source.sha` 文件。
 - Windows/Mac/Linux wrapper 只转交给同一 launcher 命令，不单独创建 PID、key 或日志路径。
 
+用户数据目录中 `config.json` 是 launcher 管理的配置，`logs/server.log` 与 `logs/launcher.log` 是运行日志，`secrets/api_key` 是首次生成的服务 key；`run/server.pid` 与可选 `run/embedder.pid` 由 launcher 所有权检查保护。`FISH_CONFIG` 可指定另一个可写配置文件；`FISH_DATA_DIR` 覆盖其余状态目录。Windows key 使用当前用户 ACL，macOS/Linux 使用 0600。first-run 设置只选择用户明确指定的 provider；embedded 下载还需明确同意或 `start --download`。
+
 ## 平台与验证矩阵
 
 | 平台 | 构建入口 | 当前证据 | 支持状态 |
 |---|---|---|---|
-| Windows x64 | GitHub `windows-latest` | 固定 launcher one-folder start/status/score/stop smoke | 本轮 CI 待运行 |
-| macOS arm64 | GitHub `macos-15`，本机 arm64 | 固定 launcher one-folder start/status/score/stop smoke | 本机与本轮 CI 待验证 |
-| macOS x64 | GitHub `macos-15-intel` | 固定 launcher one-folder start/status/score/stop smoke | 本轮 CI 待运行 |
-| Linux x64 | GitHub `ubuntu-latest` | 固定 launcher one-folder 与 Docker launcher smoke | 本机无 Docker；本轮 CI 待运行 |
+| Windows x64 | GitHub `windows-latest` | 固定 launcher one-folder start/status/score/stop，synthetic provider | 对应 commit CI checks 记录结果 |
+| macOS arm64 | GitHub `macos-15`，本机 arm64 | 本机已执行冻结 one-folder lifecycle smoke；synthetic provider | 对应 commit CI checks 记录四平台结果 |
+| macOS x64 | GitHub `macos-15-intel` | 固定 launcher one-folder start/status/score/stop，synthetic provider | 对应 commit CI checks 记录结果 |
+| Linux x64 | GitHub `ubuntu-latest` | 固定 launcher one-folder 与 Docker launcher smoke，synthetic provider | 本机无 Docker；Docker 证据来自 CI |
 | Linux arm64 | 暂无 runner | PyInstaller 支持 Linux aarch64；ONNX Runtime wheels 需按 Python 版本、Linux ABI 和发行版核实；缺少本仓库 runner/实机证据 | 未验证，不承诺支持 |
 
 PyInstaller 不是跨平台编译器，必须在目标操作系统/架构构建。PyInstaller 与 ONNX Runtime 提供 Linux aarch64 构建依赖，但 ABI/glibc 组合和本项目运行仍未验证；Linux arm64 不承诺支持。macOS arm64 使用当前可用的 `macos-15` runner，x64 使用 `macos-15-intel`。native jobs 在四个平台运行真实冻结 launcher `start/status/stop`，provider 使用合成 Ollama tags 和向量，验证隐藏 `--serve-api` 子进程与 API 协议。Docker jobs 以相同 API checkout 运行直接 API contract smoke 和根 Compose launcher 默认入口 smoke，覆盖 env provider、生成 API key、shallow/deep health、401/score、重复启动、停止和 PID 清理。mock 不代表真实 Ollama、ONNX 或 GPU 推理。
+
+默认构建依赖固定为 NumPy 2.5.5、PyInstaller 6.22.3、ONNX Runtime 1.23.2、tokenizers 0.23.3；四个平台都实际 import ONNX Runtime 并检查 `CPUExecutionProvider` 存在。provider 可用性检查不等于模型加载或推理验证。macOS x64 没有 1.32.0 wheel，因此采用有四平台 cp312 wheel 的 1.23.2；launcher evidence 中真实 int8 ONNX 使用 1.32.0，不能当成冻结包中 1.23.2 的真实模型推理证据。
 
 ## 构建、校验与产物
 
@@ -77,12 +81,20 @@ PyInstaller 不是跨平台编译器，必须在目标操作系统/架构构建�
 
 冻结 launcher smoke 使用合成 embedding endpoint，只验证打包、资源定位、provider 适配、API 鉴权与生命周期；不会验证真实大模型推理。Docker CI 另外运行固定 API 的直接 Docker smoke 和 root Compose launcher smoke。本机若无 Docker，不能把 CI 结果称为本机 Docker 验证。
 
-Docker smoke 需要 Docker Engine 与 Compose，可在 pinned API checkout 环境运行 `python packaging/internal/docker_smoke.py` 和 `python packaging/internal/docker_launcher_smoke.py`。根 Dockerfile 构建时由 `packaging/prepare_api.py` 从固定 API SHA 物化并校验 `server/server_api.py` 与 `config.example.json`；launcher smoke 不再通过临时 API bind mount 掩盖镜像内容。构建需要访问 GitHub raw API 源；也可在有固定 checkout 的内网构建中传 `--source-root` 预物化后再构建。
+Docker smoke 需要 Docker Engine 与 Compose。复现时从同一固定 API checkout 设置以下变量，再执行两个脚本：
+
+    export FISH_SMOKE_API_SOURCE=/tmp/fish-api-9c9d569/server/server_api.py
+    export FISH_SMOKE_CONFIG_SOURCE=/tmp/fish-api-9c9d569/server/config.example.json
+    export FISH_SMOKE_API_SHA=9c9d5697feb72cf91596628dd15b15e0988c8957
+    python packaging/internal/docker_smoke.py
+    python packaging/internal/docker_launcher_smoke.py
+
+根 Dockerfile 构建时由 `packaging/prepare_api.py` 从固定 API SHA 下载两份 API 源文件，并校验 `server/server_api.py` 与 `config.example.json` 的 SHA-256；需要访问 GitHub raw API 源。它不改工作区的 API 源，也不下载模型。launcher smoke 验证镜像内 API/config 摘要和 `/app/SOURCE_MANIFEST.json`，没有 API bind mount。Docker 中使用随镜像 Python 运行时安装的同一 `fish-detector` console script；PyInstaller 冻结入口用于原生包。Docker 日志/inspect/脱敏 config 诊断在失败路径也保存为 CI artifact。
 
 ## 签名、许可与已知限制
 
 当前没有 Windows/macOS 签名或 Apple 公证凭据，最终包若构建仍为未签名。系统可能显示发行者/开发者未验证；本项目不指导绕过操作系统安全设置。签名/公证需要维护者提供对应平台凭据。
 
-仓库源代码使用 MIT；该许可证不自动涵盖外部模型权重。EmbeddingGemma 2 ONNX 模型卡标注 Apache 2.0，权重不放进本项目默认包；单独下载/再分发时必须检查并保留模型仓库、模型卡与适用的上游许可/NOTICE。见 [模型卡](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX) 与 [Gemma Apache 2.0 条款](https://ai.google.dev/gemma/docs/gemma_4_license)。再分发者需自行核对最新条款。
+仓库源代码使用 MIT；该许可证不自动涵盖第三方依赖和外部模型权重。权重不放进默认包；单独下载/再分发时须核对并保留模型仓库、模型卡及适用的上游许可/NOTICE。模型下载使用固定 SHA-256 校验，这不替代模型使用/再分发许可审查。Python、NumPy、ONNX Runtime、tokenizers、PyInstaller 等依赖的许可也独立适用。
 
 固定源码：base `3b99c1b5046663fc446b238fe7a69b8073d8c6db`、API `9c9d5697feb72cf91596628dd15b15e0988c8957`、launcher provenance/evidence `cb30d4129966a03ecea24de6babb80998ac29b81`，runtime behavior unchanged from `0a8a378d181c6af59e1b7899130060ffc32cc799`。launcher evidence 记录 macOS 上真实 int8 ONNX 首次网络下载、SHA 校验和 CPU 推理，以及首次设置 Tkinter GUI 显示；它不证明 PyInstaller 包、双击启动、Save-and-start、网络重试/SHA 错误、Ollama/MLX 等价、分类精度、Windows/Linux/GPU。签名/公证无凭据，原生包未签名。
