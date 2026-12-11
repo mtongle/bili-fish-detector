@@ -52,7 +52,9 @@ def source_identity() -> tuple[str, str, str]:
 
 def tree_digest(directory: Path) -> str:
     digest = hashlib.sha256()
-    for path in sorted(item for item in directory.rglob("*") if item.is_file()):
+    for path in sorted(item for item in directory.rglob("*")
+                       if item.is_file() and item.suffix not in {".pyc", ".pyo"}
+                       and "__pycache__" not in item.parts):
         digest.update(path.relative_to(directory).as_posix().encode("utf-8"))
         digest.update(b"\0")
         with path.open("rb") as stream:
