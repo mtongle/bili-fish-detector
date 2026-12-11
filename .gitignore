@@ -16,3 +16,4 @@ embedded/assets/models/
 embedded/build/
 embedded/dist/
 *.egg-info/
+launcher/.venv/
