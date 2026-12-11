@@ -75,7 +75,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fish-detector-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.name }}
-          path: dist/fish-detector-*
+          path: |
+            dist/fish-detector-*.zip
+            dist/fish-detector-*.tar.gz
+            dist/fish-detector-*.sha256
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
