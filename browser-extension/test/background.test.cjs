@@ -1,12 +1,13 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
 const C = require('../src/shared.js');
 const {createService} = require('../src/background-core.js');
 const extensionId = 'test-extension';
 const sender = {id: extensionId, url: 'https://www.bilibili.com/video/BV1GJ411x7h7/', frameId: 0, tab: {id: 7}};
-function makeService(fetchImpl, timeoutMs = 100) {
-  const values = {config: {...C.DEFAULTS, aiEnabled: true}, revision: 'rev-1', serviceKey: 'test-service-key'};
+function makeService(fetchImpl, timeoutMs = 100, configPatch = {}) {
+  const values = {config: {...C.DEFAULTS, aiEnabled: true, ...configPatch}, revision: 'rev-1', serviceKey: 'test-service-key'};
   const writes = [];
   const storage = {
     setAccessLevel: async args => { storage.accessLevel = args.accessLevel; },
@@ -103,6 +104,52 @@ test('advertised oversized Content-Length cancels a real ReadableStream without 
   assert.equal(cancelled, true);
   const closed = await realResponse.body.getReader().read();
   assert.equal(closed.done, true);
+});
+test('oversized Content-Length aborts an actual HTTP Fetch stream before the server finishes', {timeout: 5000}, async t => {
+  const totalBytes = 4 * 1024 * 1024;
+  let bytesSent = 0;
+  let interval;
+  let closed;
+  const connectionClosed = new Promise(resolve => { closed = resolve; });
+  const server = http.createServer((request, response) => {
+    request.resume();
+    response.writeHead(200, {'Content-Type': 'application/json', 'Content-Length': String(totalBytes)});
+    response.flushHeaders();
+    response.on('close', () => { clearInterval(interval); closed(); });
+    interval = setInterval(() => {
+      bytesSent += 16 * 1024;
+      response.write(Buffer.alloc(16 * 1024, 32));
+      if (bytesSent >= totalBytes) { clearInterval(interval); response.end(); }
+    }, 10);
+  });
+  t.after(async () => {
+    clearInterval(interval);
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + server.address().port + '/v1/score';
+  const {service} = makeService((unused, options) => fetch(url, options), 2000,
+    {apiBase: 'http://127.0.0.1:' + server.address().port});
+  const result = await service.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'synthetic protocol input'}]}, sender);
+  assert.equal(result.code, 'API_PROTOCOL');
+  await connectionClosed;
+  assert.ok(bytesSent < totalBytes, 'server must stop before transmitting the advertised 4 MiB');
+});
+test('locked or failing cancellation cannot mask the advertised-length protocol error', async () => {
+  let signal;
+  let cancelAttempts = 0;
+  const {service} = makeService(async (unused, options) => {
+    signal = options.signal;
+    return {ok: true, status: 200, headers: {get: () => String(128 * 1024 + 1)}, body: {
+      cancel: () => { cancelAttempts++; throw new Error('locked body'); },
+      getReader: () => { throw new Error('locked body'); }
+    }};
+  });
+  const result = await service.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'comment'}]}, sender);
+  assert.equal(result.code, 'API_PROTOCOL');
+  assert.equal(signal.aborted, true);
+  assert.equal(cancelAttempts, 1);
 });
 test('saving options changes revision, restores storage/key and aborts prior revision', async () => {
   let release;

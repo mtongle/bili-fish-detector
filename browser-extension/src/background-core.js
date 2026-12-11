@@ -84,6 +84,8 @@
         }
         const contentLength = Number(response.headers.get('content-length'));
         if (contentLength > MAX_RESPONSE_BYTES) {
+          // Abort the network even if body.cancel rejects because the stream is locked.
+          controller.abort();
           await cancelResponseBody(response);
           C.fail('API_PROTOCOL');
         }
