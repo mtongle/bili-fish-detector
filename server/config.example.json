@@ -1,4 +1,5 @@
 {
+  "embedding_provider": "openai",
   "api_base": "http://new-api:3000/v1",
   "embedding_model": "embeddinggemma-2:latest",
   "embedding_batch_size": 32,
