@@ -83,11 +83,11 @@ def check_userscript_zip(path: Path, artifact_name: str) -> None:
 
 
 def component_versions() -> dict[str, str]:
-    read = lambda relative: json.loads((ROOT / relative).read_text(encoding="utf-8"))
-    manifest = read("browser-extension/src/manifest.json")
-    userscript = read("userscript/src/metadata.json")
-    return {"api": "2.0.0", "launcher": read("launcher/fish_launcher/__init__.py")
-            .read_text(encoding="utf-8").split('__version__ = "', 1)[1].split('"', 1)[0],
+    manifest = json.loads((ROOT / "browser-extension/src/manifest.json").read_text(encoding="utf-8"))
+    userscript = json.loads((ROOT / "userscript/src/metadata.json").read_text(encoding="utf-8"))
+    launcher_source = (ROOT / "launcher/fish_launcher/__init__.py").read_text(encoding="utf-8")
+    launcher = launcher_source.split('__version__ = "', 1)[1].split('"', 1)[0]
+    return {"api": "2.0.0", "launcher": launcher,
             "chrome_extension": manifest["version"], "userscript": userscript["version"],
             "release_tag": "v0.1"}
 
@@ -115,7 +115,9 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     native_dir = Path(args.native_dir).resolve()
     natives = sorted(path for path in native_dir.rglob("*")
-                     if path.is_file() and (path.name.endswith(".zip") or path.name.endswith(".tar.gz")))
+                     if path.is_file() and "_internal" not in path.parts
+                     and re.match(r"fish-detector-[0-9a-f]{40}-", path.name)
+                     and (path.name.endswith(".zip") or path.name.endswith(".tar.gz")))
     if not natives:
         fail(f"no native archives under {native_dir}")
     missing_platforms = [name for name in PLATFORMS if not any(name in path.name for path in natives)]
