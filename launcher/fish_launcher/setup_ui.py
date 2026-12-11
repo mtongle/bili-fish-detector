@@ -5,9 +5,10 @@ import secrets
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from .config import Layout, write_json_atomic, write_secret
+from .config import Layout, api_config, write_json_atomic, write_secret
 from .errors import LauncherError
 from .model import files_valid, model_dir
+from .providers import api_provider_name
 
 
 def first_run_gui(layout: Layout, config: dict) -> dict:
@@ -45,7 +46,8 @@ def first_run_gui(layout: Layout, config: dict) -> dict:
         nonlocal result
         selected = provider.get()
         values = dict(config)
-        values["provider"] = selected
+        values["_launcher_provider"] = selected
+        values["embedding_provider"] = api_provider_name(selected)
         if selected == "openai":
             if not key.get() and not os.environ.get("FISH_EMB_KEY"):
                 messagebox.showerror("Missing key", "Enter the external embedding key for this endpoint.", parent=root)
@@ -68,7 +70,7 @@ def first_run_gui(layout: Layout, config: dict) -> dict:
                 messagebox.showinfo("Setup saved", "Embedded mode is selected. Start again with --download to fetch the model.", parent=root)
             elif not files_valid(target):
                 values["_allow_model_download"] = True
-        write_json_atomic(layout.config, {name: value for name, value in values.items() if not name.startswith("_")})
+        write_json_atomic(layout.config, api_config(values))
         result = values
         root.destroy()
 

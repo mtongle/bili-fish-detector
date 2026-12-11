@@ -71,7 +71,6 @@ def default_config() -> dict:
         "max_comments": 500,
         "host": "127.0.0.1",
         "port": 8790,
-        "provider": "openai",
         "embedding_provider": "openai",
     }
 
@@ -88,7 +87,14 @@ def load_config(layout: Layout) -> dict:
         raise LauncherError(f"Config {layout.config} must contain a JSON object.", stage="config")
     result = default_config()
     result.update(data)
+    result.pop("provider", None)  # Retire the ambiguous pre-0.1 launcher key.
     return result
+
+
+def api_config(data: dict) -> dict:
+    """Serialize API-owned configuration only; launcher choices stay in memory."""
+    return {key: value for key, value in data.items()
+            if key != "provider" and not key.startswith("_")}
 
 
 def write_json_atomic(path: Path, data: dict, *, mode: int = 0o600) -> None:

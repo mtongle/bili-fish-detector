@@ -21,7 +21,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 from fish_launcher.cli import main
-from fish_launcher.config import Layout, default_config, default_data_dir, ensure_api_key, write_json_atomic
+from fish_launcher import __version__
+from fish_launcher.config import Layout, api_config, default_config, default_data_dir, ensure_api_key, write_json_atomic
 from fish_launcher.errors import LauncherError
 from fish_launcher.hardware import detect_hardware, parse_apple_displays, parse_nvidia_smi
 from fish_launcher.lifecycle import (_effective_config, _embedding_key_source, _env_for_child,
@@ -92,6 +93,17 @@ class LocalMockProvider:
 
 
 class TestConfigAndFirstRun(unittest.TestCase):
+    def test_only_api_embedding_provider_is_persisted(self):
+        cfg = default_config()
+        self.assertNotIn("provider", cfg)
+        self.assertNotIn("_launcher_provider", cfg)
+        self.assertEqual(cfg["embedding_provider"], "openai")
+        cfg.update({"provider": "legacy", "_launcher_provider": "embedded", "_allow_model_download": True})
+        saved = api_config(cfg)
+        self.assertNotIn("provider", saved)
+        self.assertFalse(any(key.startswith("_") for key in saved))
+        self.assertEqual(saved["embedding_provider"], "openai")
+
     def test_data_dir_defaults(self):
         self.assertEqual(default_data_dir({}, home=Path("/home/person"), system="Linux"),
                          Path("/home/person/.fish-detector"))
@@ -120,10 +132,13 @@ class TestConfigAndFirstRun(unittest.TestCase):
             cfg = first_run_setup(layout, default_config(), input_fn=lambda _: next(answers),
                                   secret_input_fn=lambda _: self.fail("Local mode needs no external key."),
                                   output_fn=output.append)
-            self.assertEqual(cfg["provider"], "embedded")
+            self.assertEqual(cfg["_launcher_provider"], "embedded")
             self.assertTrue(cfg["_allow_model_download"])
             saved = json.loads(layout.config.read_text())
             self.assertNotIn("_allow_model_download", saved)
+            self.assertNotIn("provider", saved)
+            self.assertNotIn("_launcher_provider", saved)
+            self.assertEqual(saved["embedding_provider"], "openai")
             self.assertTrue(layout.embedding_key.exists())
             self.assertFalse(layout.api_key.exists())
             self.assertNotIn(layout.embedding_key.read_text().strip(), "\n".join(output))
@@ -205,7 +220,7 @@ class TestProviderValidation(unittest.TestCase):
         self.assertEqual(ollama_api_base("http://127.0.0.1:11434/v1"), "http://127.0.0.1:11434/v1")
         with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"FISH_DATA_DIR": temp}, clear=True):
             layout = Layout.from_env(); layout.ensure()
-            cfg = default_config(); cfg.update({"host": "127.0.0.1", "port": 8790, "provider": "ollama"})
+            cfg = default_config(); cfg.update({"host": "127.0.0.1", "port": 8790, "embedding_provider": "ollama"})
             env = _env_for_child(layout, cfg, api_key="api-secret", emb_key="", api_base="http://127.0.0.1:11434", model="embeddinggemma-2:latest", provider="ollama")
             self.assertEqual(env["FISH_EMB_PROVIDER"], "ollama")
             self.assertEqual(env["FISH_API_BASE"], "http://127.0.0.1:11434/v1")
@@ -220,10 +235,11 @@ class TestProviderValidation(unittest.TestCase):
                 "FISH_DATA_DIR": temp, "FISH_EMBEDDING_PROVIDER": "ollama",
                 "FISH_OLLAMA_BASE": "http://127.0.0.1:11439", "FISH_MODEL_PATH": "/models/pinned.json"}, clear=True):
             layout = Layout.from_env(); layout.ensure()
-            pinned = default_config(); pinned.update({"provider": "openai", "embedding_provider": "openai"})
+            pinned = default_config()
             write_json_atomic(layout.config, pinned)
             cfg = _effective_config(layout)
-            self.assertEqual(cfg["provider"], "ollama")
+            self.assertNotIn("provider", cfg)
+            self.assertEqual(cfg["_launcher_provider"], "ollama")
             self.assertEqual(cfg["embedding_provider"], "ollama")
             self.assertEqual(cfg["api_base"], "http://127.0.0.1:11439/v1")
             self.assertEqual(_embedding_key_source(layout, "ollama"), "")
@@ -237,6 +253,30 @@ class TestProviderValidation(unittest.TestCase):
             os.environ["FISH_API_BASE"] = "http://127.0.0.1:11439/v1"
             cfg = _effective_config(layout)
             self.assertEqual(cfg["api_base"], "http://127.0.0.1:11439/v1")
+
+    def test_persistent_ollama_and_env_precedence_without_provider_alias(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"FISH_DATA_DIR": temp}, clear=True):
+            layout = Layout.from_env(); layout.ensure()
+            saved = default_config()
+            saved["embedding_provider"] = "ollama"
+            write_json_atomic(layout.config, saved)
+            cfg = _effective_config(layout)
+            self.assertEqual(cfg["_launcher_provider"], "ollama")
+            child = _env_for_child(layout, cfg, api_key="mock-api", emb_key="", api_base=cfg["api_base"],
+                                   model=cfg["embedding_model"])
+            self.assertEqual(child["FISH_EMB_PROVIDER"], "ollama")
+            self.assertEqual(child["FISH_API_BASE"], "http://127.0.0.1:11434/v1")
+            os.environ["FISH_EMBEDDING_PROVIDER"] = "openai"
+            os.environ["FISH_API_BASE"] = "http://external.mock/v1"
+            child = _env_for_child(layout, cfg, api_key="mock-api", emb_key="mock-key", api_base=os.environ["FISH_API_BASE"],
+                                   model=cfg["embedding_model"])
+            self.assertEqual(child["FISH_EMB_PROVIDER"], "openai")
+            self.assertEqual(child["FISH_API_BASE"], "http://external.mock/v1")
+            os.environ["FISH_EMBEDDING_PROVIDER"] = "embedded"
+            child = _env_for_child(layout, default_config(), api_key="mock-api", emb_key="mock-local", api_base="http://127.0.0.1:8791/v1",
+                                   model="embeddinggemma-2:latest")
+            self.assertEqual(child["FISH_EMB_PROVIDER"], "openai")
+            self.assertEqual(child["FISH_API_BASE"], "http://127.0.0.1:8791/v1")
 
     def test_mock_keyless_ollama_never_sends_empty_authorization(self):
         mock_server = LocalMockProvider()
@@ -513,6 +553,12 @@ class TestStatusDoctor(unittest.TestCase):
 class TestLocalApiSmoke(unittest.TestCase):
     """Real server/API lifecycle with mock-only deterministic embeddings."""
     def test_mock_embedding_local_api_start_score_reuse_conflict_stop(self):
+        self._run_api_smoke()
+
+    def test_mock_embedding_api_9c9d569_process_start_deep_score_reuse_stop(self):
+        self._run_api_smoke(api_sha="9c9d5697feb72cf91596628dd15b15e0988c8957")
+
+    def _run_api_smoke(self, api_sha=None):
         if not (ROOT / ".venv/bin/python").exists() and not (ROOT / ".venv/Scripts/python.exe").exists():
             self.skipTest("workspace .venv not available")
         mock_server = LocalMockProvider()
@@ -520,18 +566,31 @@ class TestLocalApiSmoke(unittest.TestCase):
         if not py.exists():
             py = ROOT / ".venv/Scripts/python.exe"
         with tempfile.TemporaryDirectory() as temp:
+            source = None
+            if api_sha:
+                source = subprocess.check_output(["git", "show", f"{api_sha}:server/server_api.py"], cwd=ROOT)
+                script = Path(temp) / "api-9c9d569/server/server_api.py"
+                script.parent.mkdir(parents=True)
+                script.write_bytes(source)
             port_sock = socket.socket(); port_sock.bind(("127.0.0.1", 0)); port = port_sock.getsockname()[1]; port_sock.close()
             env = os.environ.copy()
             for name in ("FISH_CONFIG", "FISH_API_KEY", "FISH_EMBEDDING_PROVIDER", "FISH_API_BASE", "FISH_EMB_MODEL",
-                         "FISH_EMB_KEY", "FISH_HOST", "FISH_PORT", "FISH_DATA_DIR", "PYTHONPATH"):
+                         "FISH_EMB_PROVIDER", "FISH_EMB_KEY", "FISH_HOST", "FISH_PORT", "FISH_DATA_DIR", "PYTHONPATH",
+                         "FISH_SERVER_SCRIPT", "FISH_MODEL_PATH", "FISH_RESOURCE_ROOT"):
                 env.pop(name, None)
             env.update({"FISH_DATA_DIR": str(Path(temp) / "data"), "FISH_EMBEDDING_PROVIDER": "openai",
-                        "FISH_API_BASE": mock_server.base + "/v1", "FISH_EMB_MODEL": "mock-model-768",
+                        "FISH_API_BASE": mock_server.base + "/v1", "FISH_EMB_MODEL": "embeddinggemma-2:latest",
                         "FISH_EMB_KEY": "mock-only-client-key", "FISH_HOST": "127.0.0.1",
                         "FISH_PORT": str(port), "PYTHONPATH": str(ROOT / "launcher")})
+            if api_sha:
+                env["FISH_SERVER_SCRIPT"] = str(script)
+                env["FISH_RESOURCE_ROOT"] = str(ROOT)
+                env["FISH_MODEL_PATH"] = str(ROOT / "model/semantic_lgb.json")
             data = Path(env["FISH_DATA_DIR"])
             command = [str(py), "-m", "fish_launcher"]
+            commands = []
             def call(args, timeout=60):
+                commands.append(command + args)
                 return subprocess.run(command + args, cwd=ROOT, env=env, text=True,
                                       capture_output=True, timeout=timeout, check=False)
             api_pid = None
@@ -539,6 +598,10 @@ class TestLocalApiSmoke(unittest.TestCase):
                 started = call(["start"])
                 self.assertEqual(started.returncode, 0, started.stderr + started.stdout)
                 self.assertIn("api_ready: True", started.stdout)
+                saved = json.loads((data / "config.json").read_text())
+                self.assertNotIn("provider", saved)
+                self.assertNotIn("_launcher_provider", saved)
+                self.assertEqual(saved["embedding_provider"], "openai")
                 secret = (data / "secrets/api_key").read_text().strip()
                 self.assertNotIn(secret, started.stdout + started.stderr)
                 api_pid = json.loads((data / "run/server.pid").read_text())["pid"]
@@ -548,6 +611,13 @@ class TestLocalApiSmoke(unittest.TestCase):
                 self.assertTrue(status_data["process_alive"])
                 self.assertTrue(status_data["api_ready"])
                 self.assertTrue(status_data["embedding_ready"])
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/health?deep=1", timeout=10) as response:
+                    deep = json.load(response)
+                self.assertTrue(deep["embedding_probe"]["ok"])
+                self.assertEqual(deep["embedding"]["model"], "embeddinggemma-2:latest")
+                if api_sha:
+                    self.assertEqual(deep["embedding"]["provider"], "openai")
+                    self.assertTrue(deep["embedding"]["model_matches_bundle"])
                 reused = call(["start"])
                 self.assertEqual(reused.returncode, 0, reused.stderr + reused.stdout)
                 self.assertIn("reused: True", reused.stdout)
@@ -570,6 +640,20 @@ class TestLocalApiSmoke(unittest.TestCase):
                     time.sleep(0.1)
                 else:
                     self.fail(f"API PID {api_pid} still exists after stop")
+                if api_sha:
+                    import platform
+                    evidence = {"launcher_version": __version__, "api_sha": api_sha,
+                                "api_version": deep["version"], "api_script_sha256": hashlib.sha256(source).hexdigest(),
+                                "api_script": str(script), "data_dir": str(data), "config_path": str(data / "config.json"),
+                                "api_base": env["FISH_API_BASE"], "host": env["FISH_HOST"], "port": port,
+                                "model_path": env["FISH_MODEL_PATH"], "resource_root": env["FISH_RESOURCE_ROOT"],
+                                "commands": commands, "python": sys.version, "platform": platform.platform(),
+                                "process_alive": status_data["process_alive"], "api_ready": status_data["api_ready"],
+                                "embedding_ready": status_data["embedding_ready"], "deep_probe_ok": deep["embedding_probe"]["ok"],
+                                "score_id": scored["results"][0]["id"], "reused": "reused: True" in reused.stdout,
+                                "pid": api_pid, "pid_record_removed": not (data / "run/server.pid").exists(),
+                                "pid_gone": True, "embedding_evidence": "synthetic local mock only; no real model or GPU claim"}
+                    print("API_9C9D569_SMOKE_EVIDENCE=" + json.dumps(evidence, ensure_ascii=False), flush=True)
             finally:
                 if (data / "run/server.pid").exists():
                     call(["stop"])

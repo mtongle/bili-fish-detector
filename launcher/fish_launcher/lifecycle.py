@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from .config import Layout, ensure_api_key, load_config, write_json_atomic, write_secret
+from .config import Layout, api_config, ensure_api_key, load_config, write_json_atomic, write_secret
 from .entry import child_command, resource_roots
 from .errors import LauncherError
 from .hardware import detect_hardware
@@ -78,7 +78,9 @@ def _env_for_child(layout: Layout, cfg: dict, *, api_key: str, emb_key: str,
     env["FISH_API_KEY"] = api_key
     env["FISH_API_BASE"] = normalize_api_base(api_base)
     env["FISH_EMB_MODEL"] = model
-    env["FISH_EMB_PROVIDER"] = api_provider_name(provider or cfg.get("provider", "openai"))
+    selected = os.environ.get("FISH_EMBEDDING_PROVIDER") or provider or cfg.get("embedding_provider", "openai")
+    env["FISH_EMB_PROVIDER"] = api_provider_name(selected)
+    env["FISH_EMBEDDING_PROVIDER"] = selected
     env["FISH_EMB_KEY"] = emb_key
     env["FISH_HOST"] = str(cfg["host"])
     env["FISH_PORT"] = str(cfg["port"])
@@ -109,6 +111,8 @@ def _spawn(layout: Layout, role: str, env: dict[str, str]) -> dict:
     record_path = layout.api_pid if role == "api" else layout.embedder_pid
     try:
         record = record_child(record_path, process.pid, role, marker, token)
+        record["_launcher_provider"] = env.get("FISH_EMBEDDING_PROVIDER", env.get("FISH_EMB_PROVIDER", "openai"))
+        write_json_atomic(record_path, record)
     except Exception as exc:
         process.terminate()
         process.wait(timeout=5)
@@ -163,7 +167,7 @@ def _embedding_key_source(layout: Layout, provider: str) -> str:
 
 
 def _config_without_private(data: dict) -> dict:
-    return {key: value for key, value in data.items() if not key.startswith("_")}
+    return api_config(data)
 
 
 def first_run_setup(layout: Layout, cfg: dict, *, input_fn=input, secret_input_fn=None,
@@ -188,7 +192,8 @@ def first_run_setup(layout: Layout, cfg: dict, *, input_fn=input, secret_input_f
         provider = {"1": "openai", "2": "ollama", "3": "embedded"}.get(choice)
         if provider is None:
             raise LauncherError("Choose 1, 2, or 3.", stage="first_run", hint="Run start again and select a provider.")
-    cfg["provider"] = provider
+    cfg["_launcher_provider"] = provider
+    cfg["embedding_provider"] = api_provider_name(provider)
     if provider == "openai":
         cfg["api_base"] = os.environ.get("FISH_API_BASE") or ask(
             f"OpenAI-compatible base [{cfg.get('api_base')}]: ").strip() or cfg.get("api_base")
@@ -222,9 +227,10 @@ def first_run_setup(layout: Layout, cfg: dict, *, input_fn=input, secret_input_f
     return cfg
 
 
-def _effective_config(layout: Layout) -> dict:
+def _effective_config(layout: Layout, *, launcher_provider: str | None = None) -> dict:
     cfg = load_config(layout)
-    cfg["provider"] = os.environ.get("FISH_EMBEDDING_PROVIDER", cfg.get("provider", "openai"))
+    selected = os.environ.get("FISH_EMBEDDING_PROVIDER") or launcher_provider or cfg.get("embedding_provider", "openai")
+    cfg["_launcher_provider"] = selected
     cfg["host"] = os.environ.get("FISH_HOST", cfg.get("host", "127.0.0.1"))
     try:
         cfg["port"] = int(os.environ.get("FISH_PORT", cfg.get("port", 8790)))
@@ -234,10 +240,10 @@ def _effective_config(layout: Layout) -> dict:
         raise LauncherError(f"Invalid API port: {exc}", stage="config", hint="Set FISH_PORT to an integer from 1 to 65535.") from exc
     cfg["api_base"] = os.environ.get("FISH_API_BASE", cfg.get("api_base", ""))
     cfg["embedding_model"] = os.environ.get("FISH_EMB_MODEL", cfg.get("embedding_model", "embeddinggemma-2:latest"))
-    if cfg["provider"] == "ollama" and not os.environ.get("FISH_API_BASE"):
+    if selected == "ollama" and not os.environ.get("FISH_API_BASE"):
         cfg["api_base"] = ollama_api_base(os.environ.get("FISH_OLLAMA_BASE", OLLAMA_BASE))
     cfg["api_base"] = normalize_api_base(str(cfg["api_base"]))
-    cfg["embedding_provider"] = api_provider_name(cfg["provider"])
+    cfg["embedding_provider"] = api_provider_name(selected)
     return cfg
 
 
@@ -276,7 +282,9 @@ def status(layout: Layout, *, include_hardware: bool = True) -> dict:
         details = (probe or {}).get("error") if isinstance(probe, dict) else None
         failure = {"stage": "embedding_not_ready", "hint": f"Check provider/model configuration and {layout.server_log}",
                    "message": str(details or "Basic /health returned 200, but deep embedding probe did not pass.")}
-    provider = str(cfg["provider"])
+    provider = str(cfg["_launcher_provider"])
+    if api_alive and api_record and not os.environ.get("FISH_EMBEDDING_PROVIDER"):
+        provider = str(api_record.get("_launcher_provider", provider))
     model = str(cfg["embedding_model"])
     runtime = None
     runtime_failure = None
@@ -332,6 +340,7 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
     with single_instance_lock(layout.lock):
         cfg = load_config(layout)
         first_run_download = False
+        first_run_provider = None
         if not layout.config.exists() and interactive:
             if gui_setup:
                 try:
@@ -344,8 +353,9 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
                 cfg = first_run_setup(layout, cfg, input_fn=input_fn, secret_input_fn=secret_input_fn,
                                       output_fn=output_fn)
             first_run_download = bool(cfg.get("_allow_model_download"))
-        cfg = _effective_config(layout)
-        provider = cfg["provider"]
+            first_run_provider = cfg.get("_launcher_provider")
+        cfg = _effective_config(layout, launcher_provider=first_run_provider)
+        provider = cfg["_launcher_provider"]
         if provider not in {"openai", "ollama", "embedded"}:
             raise LauncherError(f"Unsupported provider {provider!r}.", stage="provider_config",
                                 hint="Choose openai, ollama, or embedded explicitly.")
@@ -392,7 +402,6 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
                 model = "embeddinggemma-2:latest"
                 cfg_to_save["api_base"] = api_base
                 cfg_to_save["embedding_model"] = model
-                cfg_to_save["provider"] = provider
                 side_env = _env_for_child(layout, cfg, api_key=api_key, emb_key=emb_key,
                                           api_base=api_base, model=model, provider="embedded")
                 side_env["FISH_EMBEDDED_MODEL_DIR"] = str(selected_dir)
@@ -428,7 +437,6 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
                     api_base = ollama_api_base(os.environ.get("FISH_OLLAMA_BASE", OLLAMA_BASE))
                 if not emb_key:
                     emb_key = _embedding_key_source(layout, provider)
-            cfg_to_save["provider"] = provider
             cfg_to_save["embedding_provider"] = api_provider_name(provider)
             cfg_to_save["api_base"] = api_base
             cfg_to_save["embedding_model"] = model
@@ -531,7 +539,7 @@ def doctor(layout: Layout) -> dict:
     port_open = _port_open(cfg["host"], int(cfg["port"]))
     add("port", owned_api or not port_open, f"{cfg['host']}:{cfg['port']}" + (" (launcher-owned)" if owned_api else ""),
         "Choose FISH_PORT if an unrelated service owns this port.")
-    provider = cfg["provider"]
+    provider = cfg["_launcher_provider"]
     model = str(cfg["embedding_model"])
     emb_key = os.environ.get("FISH_EMB_KEY")
     if not emb_key and provider != "ollama" and layout.embedding_key.exists():

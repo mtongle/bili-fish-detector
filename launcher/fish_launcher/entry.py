@@ -53,6 +53,7 @@ def child_command(role: str, token: str, marker: str) -> list[str]:
 
 def serve_api() -> int:
     path = server_script()
+    install_embedded_import_path()
     for folder in (path.parent.parent, path.parent.parent / "embedded"):
         sys.path.insert(0, str(folder))
     def stop(_signum, _frame):
