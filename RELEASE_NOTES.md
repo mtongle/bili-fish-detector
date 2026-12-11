@@ -95,6 +95,7 @@
 - 分类准确率证据来自离线评测；插件只展示模型估计，不代表平台判定。
 - `/health` 浅层探针只表示进程与分类器已加载；`/health?deep=1` 才验证 embedding。
 - 插件依赖页面开放 Shadow DOM；结构变化、登录限制和未来改版可能导致部分评论被跳过。
+- 从更早 launcher 启动且仍在运行的实例没有 `run/api-identity.json`；升级后首次 `status` 会报告 `running_identity_unknown`，请先执行 `stop` 再 `start` 以写入身份记录。
 
 ## 平台与许可
 
