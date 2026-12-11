@@ -26,7 +26,7 @@ Docker Engine 与 Docker Compose 是前置依赖。集成完成后，从仓库�
 
     FISH_EMB_PROVIDER=ollama FISH_API_BASE=http://host.docker.internal:11434/v1 FISH_EMB_MODEL=embeddinggemma-2:latest docker compose up --build
 
-Compose 使用非 root 用户、CPU 默认、独立配置挂载和持久化数据/模型卷，不请求 privileged。FISH_CONFIG_FILE 选择只读 API 配置文件，FISH_DATA_DIR 是 launcher 管理的状态目录，二者用途不同。Compose 将 FISH_CONFIG 指向被挂载的配置文件，然后由 FISH_EMB_PROVIDER、FISH_API_BASE、FISH_EMB_MODEL、FISH_EMB_KEY 环境变量覆盖该文件里的 provider 和 endpoint 配置。容器显式绑定 0.0.0.0；本机原生服务默认绑定 127.0.0.1:8790。容器可通过 host.docker.internal 连接宿主机上的 Ollama 或其他兼容端点；Linux Compose 通过 host-gateway 映射该主机名。当前不提供容器内 NVIDIA GPU 模式；在宿主机运行的 Ollama 可自行管理 GPU，但这不是容器 GPU 加速。macOS 上的 Docker Desktop 不提供容器到宿主机 NVIDIA GPU 的直通。
+Compose 使用非 root 用户、CPU 默认、独立配置挂载和持久化数据/模型卷，不请求 privileged。FISH_CONFIG_FILE 选择只读 API 配置文件，FISH_DATA_DIR 是 launcher 管理的状态目录，二者用途不同。默认 OpenAI-compatible provider 需要显式设置 FISH_EMB_KEY 和可达的 FISH_API_BASE；Compose 默认沿用 new-api endpoint。Compose 将 FISH_CONFIG 指向被挂载的配置文件，然后由 FISH_EMB_PROVIDER、FISH_API_BASE、FISH_EMB_MODEL、FISH_EMB_KEY 环境变量覆盖该文件里的 provider 和 endpoint 配置。容器显式绑定 0.0.0.0；本机原生服务默认绑定 127.0.0.1:8790。容器可通过 host.docker.internal 连接宿主机上的 Ollama 或其他兼容端点；Linux Compose 通过 host-gateway 映射该主机名。当前不提供容器内 NVIDIA GPU 模式；在宿主机运行的 Ollama 可自行管理 GPU，但这不是容器 GPU 加速。macOS 上的 Docker Desktop 不提供容器到宿主机 NVIDIA GPU 的直通。
 
 ## Provider 与模型
 

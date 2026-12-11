@@ -13,7 +13,7 @@ services:
       FISH_HOST: 0.0.0.0
       FISH_PORT: ${FISH_PORT:-8790}
       FISH_EMB_PROVIDER: ${FISH_EMB_PROVIDER:-openai}
-      FISH_API_BASE: ${FISH_API_BASE:-http://host.docker.internal:11434/v1}
+      FISH_API_BASE: ${FISH_API_BASE:-http://new-api:3000/v1}
       FISH_EMB_MODEL: ${FISH_EMB_MODEL:-embeddinggemma-2:latest}
       FISH_EMB_KEY: ${FISH_EMB_KEY:-}
     extra_hosts:

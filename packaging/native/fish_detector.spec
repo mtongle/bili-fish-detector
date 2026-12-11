@@ -25,7 +25,7 @@ for wrapper in (
 ):
     datas.append((str(ROOT / "packaging" / "native" / wrapper), "."))
 binaries = []
-hiddenimports = collect_submodules("fish_launcher")
+hiddenimports = ["fish_launcher"] + collect_submodules("fish_launcher")
 hiddenimports += collect_submodules("fish_embedded")
 hiddenimports.append("numpy")
 for package in ("onnxruntime", "tokenizers"):
