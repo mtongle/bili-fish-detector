@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
 
-from .config import (DEFAULT_MODEL, Layout, api_config, ensure_api_key, launcher_config,
+from .config import (DEFAULT_API_BASE, DEFAULT_MODEL, Layout, api_config, ensure_api_key, launcher_config,
                      load_config, write_json_atomic, write_secret)
 from .entry import child_command, resource_roots
 from .errors import LauncherError
@@ -73,9 +73,17 @@ def _requested_identity(cfg: dict) -> dict:
 
 
 def _running_identity(layout: Layout, record: dict | None) -> dict:
-    """Describe the owned API from persisted launcher records, not the caller's environment."""
+    """Describe the owned API from corroborating launcher records, not the caller's environment.
+
+    The PID record alone is not an identity: run/api-identity.json must agree on the PID,
+    the per-launch token, provider, endpoint, model, host, and port. A hand-edited PID
+    record can then no longer relabel an OpenAI instance as embedded (or vice versa).
+    """
     api = _read_json(layout.api_config) or {}
-    selected = record.get("_launcher_provider") if record else None
+    owned = _read_json(layout.api_identity) or {}
+    correlated = bool(record and owned and owned.get("pid") == record.get("pid")
+                      and owned.get("start_token") == record.get("token"))
+    selected = owned.get("launcher_provider") if correlated else None
     provider_known = selected in {"openai", "ollama", "embedded"}
     identity = {"provider": selected if provider_known else "unknown",
                 "provider_known": provider_known,
@@ -90,10 +98,19 @@ def _running_identity(layout: Layout, record: dict | None) -> dict:
     model = api.get("embedding_model")
     if isinstance(model, str) and model.strip():
         identity["model"] = model.strip()
-    if provider_known and api.get("embedding_provider") != api_provider_name(selected):
-        # A PID record and run/api-config.json that disagree are not a trustworthy identity.
-        identity["provider_known"] = False
-        identity["provider"] = "unknown"
+    if provider_known:
+        try:
+            recorded_base = normalize_api_base(str(owned.get("api_base", "")))
+        except ValueError:
+            recorded_base = None
+        corroborated = (recorded_base is not None and recorded_base == identity["api_base"]
+                        and str(owned.get("model", "")) == identity["model"]
+                        and str(owned.get("host", "")) == str(identity["host"])
+                        and str(owned.get("port", "")) == str(identity["port"]))
+        if not corroborated or api.get("embedding_provider") != api_provider_name(selected):
+            # A PID record, identity record and run/api-config.json that disagree are not trustworthy.
+            identity["provider_known"] = False
+            identity["provider"] = "unknown"
     if provider_known and selected == "embedded" and identity["api_base"]:
         try:
             identity["sidecar_port"] = urlsplit(identity["api_base"]).port
@@ -216,6 +233,13 @@ def _spawn(layout: Layout, role: str, env: dict[str, str]) -> dict:
         record = record_child(record_path, process.pid, role, marker, token)
         record["_launcher_provider"] = env.get("FISH_EMBEDDING_PROVIDER", env.get("FISH_EMB_PROVIDER", "openai"))
         write_json_atomic(record_path, record)
+        if role == "api":
+            write_json_atomic(layout.api_identity, {
+                "pid": int(record["pid"]), "start_token": record["token"],
+                "launcher_provider": record["_launcher_provider"],
+                "api_base": normalize_api_base(env["FISH_API_BASE"]),
+                "model": env["FISH_EMB_MODEL"], "host": env["FISH_HOST"],
+                "port": int(env["FISH_PORT"])})
     except Exception as exc:
         process.terminate()
         process.wait(timeout=5)
@@ -233,7 +257,7 @@ def _record_owned(record: dict | None) -> bool:
                 and owned_process(record))
 
 
-def _prepare_pid(path: Path, role: str) -> dict | None:
+def _prepare_pid(path: Path, role: str, identity_path: Path | None = None) -> dict | None:
     record = read_pid(path)
     if not record:
         return None
@@ -243,6 +267,8 @@ def _prepare_pid(path: Path, role: str) -> dict | None:
     pid = int(record["pid"])
     if not pid_alive(pid):
         path.unlink(missing_ok=True)
+        if identity_path is not None:
+            identity_path.unlink(missing_ok=True)
         return None
     if not owned_process(record):
         raise LauncherError(f"Refusing to act on PID {pid}: it does not match the recorded launcher command/start token.",
@@ -349,7 +375,11 @@ def _effective_config(layout: Layout) -> dict:
     cfg["api_base"] = os.environ.get("FISH_API_BASE", cfg.get("api_base", ""))
     cfg["embedding_model"] = os.environ.get("FISH_EMB_MODEL", cfg.get("embedding_model", "embeddinggemma-2:latest"))
     if selected == "ollama" and not os.environ.get("FISH_API_BASE"):
-        cfg["api_base"] = ollama_api_base(os.environ.get("FISH_OLLAMA_BASE", OLLAMA_BASE))
+        if os.environ.get("FISH_OLLAMA_BASE"):
+            cfg["api_base"] = ollama_api_base(os.environ["FISH_OLLAMA_BASE"])
+        elif str(cfg.get("api_base") or "").strip() in {"", DEFAULT_API_BASE}:
+            # An empty or legacy OpenAI placeholder is not a saved Ollama endpoint.
+            cfg["api_base"] = ollama_api_base(OLLAMA_BASE)
     cfg["api_base"] = normalize_api_base(str(cfg["api_base"]))
     cfg["embedding_provider"] = api_provider_name(selected)
     return cfg
@@ -405,12 +435,15 @@ def status(layout: Layout, *, include_hardware: bool = True) -> dict:
             if live_normalized != running["api_base"]:
                 identity_mismatch = (f"The running API reports embedding base {live_base!r}, but the persisted "
                                      f"launcher identity records {running['api_base']!r}.")
-    embedding_ready = bool(api_alive and api_ready and identity_mismatch is None
+    identity_known = bool(running is not None and _identity_complete(running))
+    embedding_ready = bool(api_alive and api_ready and identity_known and identity_mismatch is None
                            and isinstance(probe, dict) and probe.get("ok") is True)
     if not api_alive:
         model_state = "api_process_not_owned_or_not_running"
     elif not api_ready:
         model_state = "api_process_alive_health_not_ready"
+    elif not identity_known:
+        model_state = "running_identity_unknown"
     elif identity_mismatch:
         model_state = "running_identity_mismatch"
     elif embedding_ready:
@@ -426,6 +459,13 @@ def status(layout: Layout, *, include_hardware: bool = True) -> dict:
     elif not api_ready:
         failure = {"stage": "api_not_ready", "hint": f"Read {layout.server_log}",
                    "message": "The owned API process is alive but /health is not ready."}
+    elif not identity_known:
+        failure = {"stage": "running_identity_unknown",
+                   "hint": (f"Inspect {layout.api_pid} and {layout.api_identity}, then run "
+                            "fish-detector stop and start again."),
+                   "message": ("The owned API process is alive, but its PID and identity records "
+                               "do not corroborate the provider, endpoint, model, host, and port; "
+                               "readiness is not claimed.")}
     elif identity_mismatch:
         failure = {"stage": "running_identity_mismatch",
                    "hint": f"Inspect {layout.api_config}, then run fish-detector stop and start again.",
@@ -437,7 +477,12 @@ def status(layout: Layout, *, include_hardware: bool = True) -> dict:
     runtime = None
     runtime_failure = None
     if provider == "ollama":
-        ollama_base = ollama_root(os.environ.get("FISH_OLLAMA_BASE", OLLAMA_BASE))
+        if identity_source == "running" and running.get("api_base"):
+            ollama_base = ollama_root(str(running["api_base"]))
+        elif requested.get("api_base"):
+            ollama_base = ollama_root(str(requested["api_base"]))
+        else:
+            ollama_base = ollama_root(os.environ.get("FISH_OLLAMA_BASE", OLLAMA_BASE))
         code, runtime = http_json(ollama_base + "/api/ps", timeout=0.8)
         if code != 200:
             runtime = None
@@ -486,11 +531,13 @@ def _unsupported_override() -> LauncherError:
               "exact default tag; no API process was started."))
 
 
-def _stop_started(path: Path) -> None:
+def _stop_started(layout: Layout, path: Path) -> None:
     record = read_pid(path)
     if record and not record.get("invalid") and pid_alive(int(record["pid"])) and owned_process(record):
         terminate_owned(record)
     path.unlink(missing_ok=True)
+    if path == layout.api_pid:
+        layout.api_identity.unlink(missing_ok=True)
 
 
 def start(layout: Layout, *, download: bool = False, degraded: bool = False,
@@ -535,7 +582,13 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
             output_fn(warning)
             _log(layout, warning)
 
-        api_record = _prepare_pid(layout.api_pid, "API")
+        if provider == "embedded":
+            variant = os.environ.get("FISH_EMBEDDED_VARIANT", "int8")
+            if variant != "int8":
+                raise LauncherError(f"Unsupported embedded variant {variant!r}; this launcher only validates int8.",
+                                    stage="model_variant", hint="Set FISH_EMBEDDED_VARIANT=int8; q4 is not used as a fallback.")
+
+        api_record = _prepare_pid(layout.api_pid, "API", layout.api_identity)
         side_record = _prepare_pid(layout.embedder_pid, "embedder")
         if api_record:
             running = _running_identity(layout, api_record)
@@ -569,10 +622,6 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
 
         try:
             if provider == "embedded":
-                variant = os.environ.get("FISH_EMBEDDED_VARIANT", "int8")
-                if variant != "int8":
-                    raise LauncherError(f"Unsupported embedded variant {variant!r}; this launcher only validates int8.",
-                                        stage="model_variant", hint="Set FISH_EMBEDDED_VARIANT=int8; q4 is not used as a fallback.")
                 allow = download or os.environ.get("FISH_EMBEDDED_ALLOW_DOWNLOAD") == "1" or first_run_download
                 offline = os.environ.get("FISH_EMBEDDED_OFFLINE") == "1"
                 model_env = dict(os.environ)
@@ -619,8 +668,7 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
                                         stage="embedding_start",
                                         hint="Install numpy, onnxruntime, and tokenizers in the launcher runtime; verify the exact int8 model files.")
             elif provider == "ollama":
-                if not os.environ.get("FISH_API_BASE"):
-                    api_base = ollama_api_base(os.environ.get("FISH_OLLAMA_BASE", OLLAMA_BASE))
+                # _effective_config already resolved FISH_API_BASE > FISH_OLLAMA_BASE > saved endpoint.
                 if not emb_key:
                     emb_key = _embedding_key_source(layout, provider)
             cfg_to_save["embedding_provider"] = api_provider_name(provider)
@@ -634,7 +682,7 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
             _log(layout, f"Provider stage {exc.stage} failed: {exc}. {exc.hint}")
             if not degraded:
                 if sidecar_started:
-                    _stop_started(layout.embedder_pid)
+                    _stop_started(layout, layout.embedder_pid)
                 raise
             _log(layout, f"Continuing under explicit degraded policy after {exc.stage}.")
 
@@ -665,9 +713,9 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
         except LauncherError:
             if not degraded:
                 if api_child_started:
-                    _stop_started(layout.api_pid)
+                    _stop_started(layout, layout.api_pid)
                 if sidecar_started:
-                    _stop_started(layout.embedder_pid)
+                    _stop_started(layout, layout.embedder_pid)
             raise
 
 
@@ -690,6 +738,8 @@ def stop(layout: Layout) -> dict:
                                         stage="stop_refused")
                 terminate_owned(record)
                 path.unlink(missing_ok=True)
+                if path == layout.api_pid:
+                    layout.api_identity.unlink(missing_ok=True)
                 stopped.append(record.get("role", path.name))
             except LauncherError as exc:
                 _log(layout, f"Stop refused for PID {record.get('pid')}: {exc}")

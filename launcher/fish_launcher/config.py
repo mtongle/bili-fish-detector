@@ -47,6 +47,11 @@ class Layout:
     def api_config(self) -> Path:
         return self.root / "run/api-config.json"
 
+    @property
+    def api_identity(self) -> Path:
+        """Launcher-owned identity record that must corroborate the PID record."""
+        return self.root / "run/api-identity.json"
+
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Layout":
         env = os.environ if env is None else env

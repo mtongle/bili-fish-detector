@@ -2,6 +2,8 @@
 
 ## 当前交付状态
 
+本 v0.1 候选在统一分支上集成了 Chrome/Edge MV3 扩展与 Tampermonkey 用户脚本（源码位于 `browser-extension/` 与 `userscript/`），两者共享同一套已验证的评论发现与评分协议；插件默认关闭模型评分，仅在用户显式启用并主动点击时把评论正文发送到用户配置的 loopback 服务。当前仍是 draft PR，未创建标签或 Release。
+
 本统一分支从 packaging source `9c8ad090a84012c6beb9244626c7a7b3a1d428ef` 集成 API commit `9c9d5697feb72cf91596628dd15b15e0988c8957`；其源文件直接位于 `server/`，默认源码 launcher、native build 与 Docker 都读取同一份文件。API lineage 基线仍记录为 `3b99c1b5046663fc446b238fe7a69b8073d8c6db`，不代表该旧 API 是默认源码。launcher provenance/evidence pin 与 runtime behavior pin 均为 `112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b`：该修复 commit 让 launcher 在复用已运行 API 前比较持久化身份（provider、api_base、model、host/port、embedded sidecar port），不一致时返回 `config_conflict` 并要求显式 stop/start；`status` 以运行实例为准报告身份与语义；同时按 pinned API 契约禁用非默认 Ollama tag 的 override，在探测、写配置或启动 API 前返回 `unsupported_option` 或 `model_identity`。冻结包必须包含 `certifi==2026.11.20`，并把 `certifi/cacert.pem` 收集到 `_internal/certifi/cacert.pem`，否则缺少平台 CA 根的冻结解释器无法通过 HTTPS 下载模型。每个构建产物记录最终 packaging source SHA。CI 生成带 SHA-256 校验的短期 GitHub Actions artifact；不创建正式 release 或公开镜像。
 
 HTTP API 契约由 server/server_api.py 定义：GET /health、带 X-API-Key 的 POST /v1/score、原有字段、状态码和错误语义。API provider 选择字段是 embedding_provider，环境覆盖项是 FISH_EMB_PROVIDER。CI 内部 mock 只验证 API 和打包连通性，不验证真实 embedding 或真实模型推理。
@@ -36,7 +38,7 @@ Compose healthcheck 保持浅层 `GET /health`：它表示 HTTP liveness 与 cla
 
 API 默认 provider 是 openai：使用 OpenAI 兼容的 embeddings endpoint（包括 new-api），通过 FISH_EMB_PROVIDER、FISH_API_BASE、FISH_EMB_MODEL 选择 endpoint/model，并为 openai 配置 FISH_EMB_KEY。该值从 API 配置文件读取后可被环境变量覆盖。应用默认不下载本地模型。
 
-Ollama 是显式可选 API provider：设置 FISH_EMB_PROVIDER=ollama，并通过 FISH_API_BASE 和 FISH_EMB_MODEL 指向模型服务。API provider 必须验证实际 embedding 是 768 维、有限值；API 会在打分前做 L2 归一化。验证失败应报错，不能回退到伪造向量。openai provider 必须有 FISH_EMB_KEY；Ollama 可以不提供 key。当前官方库的 embeddinggemma-2:latest 是 740m、约 1.3 GB、768 维。请勿用旧版 embeddinggemma 或第三方同名 tag 声称与训练模型兼容。
+Ollama 是显式可选 API provider：设置 FISH_EMB_PROVIDER=ollama，并通过 FISH_API_BASE 和 FISH_EMB_MODEL 指向模型服务。endpoint 优先级为 `FISH_API_BASE` > `FISH_OLLAMA_BASE` > 持久化 `api_base` > 默认 `http://127.0.0.1:11434/v1`；已保存的自定义地址在重启时不会被重置为 11434，旧配置里的 OpenAI 占位地址（`http://new-api:3000/v1`）仍按未设置处理。API provider 必须验证实际 embedding 是 768 维、有限值；API 会在打分前做 L2 归一化。验证失败应报错，不能回退到伪造向量。openai provider 必须有 FISH_EMB_KEY；Ollama 可以不提供 key。当前官方库的 embeddinggemma-2:latest 是 740m、约 1.3 GB、768 维。请勿用旧版 embeddinggemma 或第三方同名 tag 声称与训练模型兼容。
 
 native launcher selector 使用 `FISH_EMBEDDING_PROVIDER`；API config key 是 `embedding_provider`，API 环境覆盖项是 `FISH_EMB_PROVIDER`。固定 launcher 负责把 openai/ollama 选择映射给 API，并把 embedded 映射到本地 sidecar。Compose 将 `FISH_EMB_PROVIDER` 兼容映射到 launcher selector；显式设置 `FISH_EMBEDDING_PROVIDER` 时它优先。
 
@@ -52,7 +54,7 @@ native launcher selector 使用 `FISH_EMBEDDING_PROVIDER`；API config key 是 `
 - `fish-detector status --json` 查看进程/API/embedding 状态，`doctor` 检查配置/provider，`stop` 优雅停止；日志、PID、key 路径由 launcher 管理。launcher provenance pin 记录在 `packaging/launcher-source.sha`，runtime pin 和 evidence pin 分别在对应 `packaging/*-source.sha` 文件。
 - Windows/Mac/Linux wrapper 只转交给同一 launcher 命令，不单独创建 PID、key 或日志路径。
 
-用户数据目录中 `config.json` 是 launcher 管理的配置，`logs/server.log` 与 `logs/launcher.log` 是运行日志，`secrets/api_key` 是首次生成的服务 key；`run/server.pid` 与可选 `run/embedder.pid` 由 launcher 所有权检查保护。`FISH_CONFIG` 可指定另一个可写配置文件；`FISH_DATA_DIR` 覆盖其余状态目录。Windows key 使用当前用户 ACL，macOS/Linux 使用 0600。first-run 设置只选择用户明确指定的 provider；embedded 下载还需明确同意或 `start --download`。
+用户数据目录中 `config.json` 是 launcher 管理的配置，`logs/server.log` 与 `logs/launcher.log` 是运行日志，`secrets/api_key` 是首次生成的服务 key；`run/server.pid` 与可选 `run/embedder.pid` 由 launcher 所有权检查保护。launcher 还为 API 写入 `run/api-identity.json`，记录 pid、随机启动 token、provider、endpoint、model、host 与 port；`status` 要求 PID 记录与该身份记录互相印证，缺失或不一致时报告 `running_identity_unknown` 且不声明 `embedding_ready`，也不会复用该进程。修改 PID 文件不能单独把 OpenAI 实例改标为 embedded。`FISH_CONFIG` 可指定另一个可写配置文件；`FISH_DATA_DIR` 覆盖其余状态目录。Windows key 使用当前用户 ACL，macOS/Linux 使用 0600。first-run 设置只选择用户明确指定的 provider；embedded 下载还需明确同意或 `start --download`。
 
 ## 平台与验证矩阵
 
@@ -93,6 +95,6 @@ Docker smoke 需要 Docker Engine 与 Compose。从 unified checkout 根目录�
 
 当前没有 Windows/macOS 签名或 Apple 公证凭据，最终包若构建仍为未签名。系统可能显示发行者/开发者未验证；本项目不指导绕过操作系统安全设置。签名/公证需要维护者提供对应平台凭据。
 
-仓库源代码使用 MIT；该许可证不自动涵盖第三方依赖和外部模型权重。权重不放进默认包；单独下载/再分发时须核对并保留模型仓库、模型卡及适用的上游许可/NOTICE。模型下载使用固定 SHA-256 校验，这不替代模型使用/再分发许可审查。Python、NumPy、ONNX Runtime、tokenizers、PyInstaller 等依赖的许可也独立适用。
+仓库源代码使用根目录 `LICENSE` 的 MIT（Copyright (c) 2026 mtongle）；该许可证不自动涵盖第三方依赖和外部模型权重。原生包、扩展 ZIP 与用户脚本 ZIP 都随附 `LICENSE` 和 `THIRD_PARTY_NOTICES.md`；原生包另含 `THIRD_PARTY_LICENSES/`（Python、NumPy、ONNX Runtime、tokenizers、certifi、PyInstaller bootloader、Tcl/Tk 的文本或固定镜像）。用户应查阅平台当前条款并自行承担账号与可用性风险；插件是独立非官方项目，未获平台授权或赞助。权重不放进默认包；单独下载/再分发时须核对并保留模型仓库、模型卡及适用的上游许可/NOTICE。模型下载使用固定 SHA-256 校验，这不替代模型使用/再分发许可审查。Python、NumPy、ONNX Runtime、tokenizers、PyInstaller 等依赖的许可也独立适用。
 
 固定源码：base `3b99c1b5046663fc446b238fe7a69b8073d8c6db`、API `9c9d5697feb72cf91596628dd15b15e0988c8957`、launcher provenance/evidence 与 runtime behavior 均为 `112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b`（runtime tree SHA-256 `1b875e2b31f53a07013f14128c8d9084255e7c1f535d8225495efc3d507f49b2`）。`launcher/evidence/verify-368e125-macos-arm64.json` 是对更早 `368e125` runtime 的历史证据，不是对当前 runtime 的声明；当前 runtime 由 packaging workflow 在最终 head 上执行 source launcher、四平台 frozen、Docker/root Compose 与跨平台 checksum 校验。历史 evidence 记录 macOS 上真实 int8 ONNX 首次网络下载、SHA 校验和 CPU 推理、首次设置 Tkinter GUI 显示，以及冻结包在无平台 CA 根时使用已验证 `certifi/cacert.pem` 的真实 HTTPS 下载与 embedded 模式持久化回归；它不证明网络重试/SHA 错误、Ollama/MLX 等价、分类精度、Windows/Linux/GPU。签名/公证无凭据，原生包未签名。

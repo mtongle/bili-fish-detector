@@ -38,6 +38,15 @@ from fish_launcher.trust import bundled_ca_file, configure_frozen_tls
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def write_api_identity(layout, provider, *, pid=None, token="token", api_base="http://127.0.0.1:9/v1",
+                       model="embeddinggemma-2:latest", host="127.0.0.1", port=9):
+    """Write the launcher-owned identity record that must corroborate a synthetic PID record."""
+    write_json_atomic(layout.api_identity, {
+        "pid": os.getpid() if pid is None else pid, "start_token": token,
+        "launcher_provider": provider, "api_base": api_base, "model": model,
+        "host": host, "port": port})
+
+
 def _free_port():
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -694,6 +703,15 @@ class TestStatusDoctor(unittest.TestCase):
                  mock.patch("fish_launcher.lifecycle._record_owned", return_value=True):
                 layout = Layout.from_env()
                 layout.ensure(); write_json_atomic(layout.config, default_config())
+                write_json_atomic(layout.api_config, {
+                    "embedding_provider": "openai", "api_base": "http://127.0.0.1:9/v1",
+                    "embedding_model": "embeddinggemma-2:latest", "host": "127.0.0.1",
+                    "port": server.server_port})
+                write_json_atomic(layout.api_pid, {
+                    "pid": os.getpid(), "marker": "--fish-launcher-api", "token": "token",
+                    "_launcher_provider": "openai"})
+                write_api_identity(layout, "openai", api_base="http://127.0.0.1:9/v1",
+                                   port=server.server_port)
                 result = status(layout, include_hardware=False)
                 self.assertTrue(result["api_ready"])
                 self.assertFalse(result["embedding_ready"])
@@ -749,6 +767,7 @@ class TestRunningIdentity(unittest.TestCase):
             write_json_atomic(layout.api_pid, {
                 "pid": os.getpid(), "marker": "--fish-launcher-api", "token": "token",
                 "_launcher_provider": "openai"})
+            write_api_identity(layout, "openai", api_base="http://127.0.0.1:9/v1", port=9)
             health = {"status": "ok", "embedding": {
                 "provider": "openai", "api_base": "http://127.0.0.1:9/v1",
                 "model": "embeddinggemma-2:latest"}, "embedding_probe": {"ok": True}}
@@ -778,6 +797,7 @@ class TestRunningIdentity(unittest.TestCase):
             write_json_atomic(layout.api_pid, {
                 "pid": os.getpid(), "marker": "--fish-launcher-api", "token": "token",
                 "_launcher_provider": "openai"})
+            write_api_identity(layout, "openai", api_base="http://127.0.0.1:9/v1", port=9)
             health = {"status": "ok", "embedding": {
                 "provider": "openai", "api_base": "http://127.0.0.1:9/v1",
                 "model": "different-model:latest"}, "embedding_probe": {"ok": True}}
@@ -788,6 +808,88 @@ class TestRunningIdentity(unittest.TestCase):
             self.assertFalse(result["embedding_ready"])
             self.assertEqual(result["stage"], "running_identity_mismatch")
             self.assertEqual(result["model_state"], "running_identity_mismatch")
+
+
+class TestReviewedEdgeRegressions(unittest.TestCase):
+    """R1-R4 from the 48a258f independent review: unknown identity, forged PID, q4 reuse, saved endpoint."""
+
+    def _status_with_records(self, *, identity=True, pid_provider="openai", api_provider="openai",
+                             api_base="http://127.0.0.1:9/v1", port=9, identity_provider="openai"):
+        temp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(temp, ignore_errors=True))
+        with mock.patch.dict(os.environ, {"FISH_DATA_DIR": temp}, clear=True):
+            layout = Layout.from_env(); layout.ensure()
+            write_json_atomic(layout.config, default_config())
+            write_json_atomic(layout.api_config, {
+                "embedding_provider": api_provider, "api_base": api_base,
+                "embedding_model": "embeddinggemma-2:latest", "host": "127.0.0.1", "port": port})
+            write_json_atomic(layout.api_pid, {
+                "pid": os.getpid(), "marker": "--fish-launcher-api", "token": "token",
+                "_launcher_provider": pid_provider})
+            if identity:
+                write_api_identity(layout, identity_provider, api_base=api_base, port=port)
+            health = {"status": "ok", "embedding": {
+                "provider": api_provider, "api_base": api_base,
+                "model": "embeddinggemma-2:latest"}, "embedding_probe": {"ok": True}}
+            with mock.patch("fish_launcher.lifecycle._record_owned", return_value=True), \
+                 mock.patch("fish_launcher.lifecycle.http_json",
+                            side_effect=[(200, {"status": "ok"}), (200, health)]):
+                return status(layout, include_hardware=False)
+
+    def test_missing_identity_never_claims_embedding_readiness(self):
+        result = self._status_with_records(identity=False)
+        self.assertEqual(result["identity_source"], "unknown")
+        self.assertEqual(result["provider"], "unknown")
+        self.assertFalse(result["embedding_ready"])
+        self.assertEqual(result["model_state"], "running_identity_unknown")
+        self.assertEqual(result["stage"], "running_identity_unknown")
+
+    def test_hand_edited_pid_provider_cannot_relabel_an_openai_instance(self):
+        forged = self._status_with_records(pid_provider="embedded", identity_provider="openai")
+        self.assertEqual(forged["provider"], "openai")
+        self.assertTrue(forged["embedding_ready"])
+        # A stale token means the identity record does not belong to the recorded process.
+        stale = self._status_with_records(identity=False)
+        self.assertEqual(stale["provider"], "unknown")
+        self.assertFalse(stale["embedding_ready"])
+
+    def test_unsupported_embedded_variant_fails_before_reuse(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {
+                "FISH_DATA_DIR": temp, "FISH_EMBEDDING_PROVIDER": "embedded",
+                "FISH_EMBEDDED_VARIANT": "q4"}, clear=True):
+            layout = Layout.from_env(); layout.ensure()
+            saved = default_config(); saved["launcher_provider"] = "embedded"
+            write_json_atomic(layout.config, saved)
+            write_json_atomic(layout.api_config, {"embedding_provider": "openai",
+                                                  "api_base": "http://127.0.0.1:8791/v1",
+                                                  "embedding_model": "embeddinggemma-2:latest",
+                                                  "host": "127.0.0.1", "port": 8790})
+            write_json_atomic(layout.api_pid, {"pid": os.getpid(), "marker": "--fish-launcher-api",
+                                               "token": "token", "_launcher_provider": "embedded"})
+            write_api_identity(layout, "embedded", api_base="http://127.0.0.1:8791/v1", port=8790)
+            with self.assertRaises(LauncherError) as caught:
+                start(layout, output_fn=lambda _: None)
+            self.assertEqual(caught.exception.stage, "model_variant")
+            self.assertTrue(layout.api_pid.exists(), "the running PID record must be left untouched")
+            self.assertTrue(layout.api_identity.exists(), "the running identity record must be left untouched")
+
+    def test_saved_custom_ollama_endpoint_survives_relaunch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with mock.patch.dict(os.environ, {"FISH_DATA_DIR": temp}, clear=True):
+                layout = Layout.from_env(); layout.ensure()
+                saved = default_config()
+                saved["launcher_provider"] = "ollama"
+                saved["api_base"] = "http://127.0.0.1:19114/v1"
+                write_json_atomic(layout.config, saved)
+                cfg = _effective_config(layout)
+                self.assertEqual(cfg["api_base"], "http://127.0.0.1:19114/v1")
+            with mock.patch.dict(os.environ, {"FISH_DATA_DIR": temp}, clear=True):
+                cfg = _effective_config(Layout.from_env())
+                self.assertEqual(cfg["api_base"], "http://127.0.0.1:19114/v1")
+            with mock.patch.dict(os.environ, {"FISH_DATA_DIR": temp,
+                                              "FISH_OLLAMA_BASE": "http://127.0.0.1:19115"}, clear=True):
+                cfg = _effective_config(Layout.from_env())
+                self.assertEqual(cfg["api_base"], "http://127.0.0.1:19115/v1")
 
 
 class TestProcessFailClosed(unittest.TestCase):

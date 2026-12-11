@@ -134,6 +134,81 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  web-clients:
+    name: Chrome extension and userscript
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout packaging source commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install, test, and build the Chrome extension
+        working-directory: browser-extension
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Install Chromium for the extension smoke
+        working-directory: browser-extension
+        run: npx playwright install --with-deps chromium
+      - name: Load the extension in an isolated Chromium profile
+        working-directory: browser-extension
+        run: npm run smoke
+      - name: Install, test, and build the Tampermonkey userscript
+        working-directory: userscript
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Install Chromium for the userscript harness
+        working-directory: userscript
+        run: npx playwright install --with-deps chromium
+      - name: Run the userscript in an isolated browser with GM shims
+        working-directory: userscript
+        run: npm run harness
+      - name: Verify plugin artifacts carry metadata and license notices
+        run: |
+          python3 - <<'PY'
+          import json, re, zipfile
+          from pathlib import Path
+          ext = Path("browser-extension/dist/bili-fish-browser-extension.zip")
+          us = Path("userscript/dist")
+          user_js = next(us.glob("*.user.js"))
+          user_zip = next(us.glob("bili-fish-userscript-*.zip"))
+          with zipfile.ZipFile(ext) as z:
+              names = set(z.namelist())
+              assert {"manifest.json", "LICENSE", "THIRD_PARTY_NOTICES.md"} <= names, names
+              manifest = json.loads(z.read("manifest.json"))
+              assert manifest["manifest_version"] == 3
+              assert manifest["version"] == "0.1.0"
+              assert manifest["host_permissions"] == ["http://127.0.0.1/*", "http://localhost/*"]
+          header = user_js.read_text(encoding="utf-8").split("// ==/UserScript==")[0]
+          for pattern in (r"// @version\s+0\.1\.0", r"// @match\s+https://www\.bilibili\.com/video/\*",
+                          r"// @grant\s+GM_xmlhttpRequest", r"// @connect\s+127\.0\.0\.1",
+                          r"// @connect\s+localhost", r"// @license\s+MIT"):
+              assert re.search(pattern, header), pattern
+          with zipfile.ZipFile(user_zip) as z:
+              assert {"LICENSE", "THIRD_PARTY_NOTICES.md", user_js.name} <= set(z.namelist())
+          print("plugin artifacts verified")
+          PY
+      - name: Record plugin hashes
+        run: |
+          shasum -a 256 browser-extension/dist/*.zip userscript/dist/*.user.js userscript/dist/*.zip \
+            >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-clients-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            browser-extension/dist/*.zip
+            userscript/dist/*.user.js
+            userscript/dist/*.zip
+          if-no-files-found: error
+          retention-days: 30
+
   windows-checksum-cross-platform:
     name: Verify Windows archive checksums on Linux
     needs: native-launcher-smoke

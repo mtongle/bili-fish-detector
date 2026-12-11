@@ -1,0 +1,77 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const {readFileSync} = require('node:fs');
+const path = require('node:path');
+const {JSDOM} = require('jsdom');
+const {createFixture} = require('../../browser-extension/test/fixture.cjs');
+const root = path.resolve(__dirname, '..');
+const artifact = path.join(root, 'dist', 'bili-fish-detector.user.js');
+test('build produces an installable, self-contained userscript artifact', () => {
+  execFileSync('node', [path.join(root, 'scripts', 'build.cjs')], {cwd: root, stdio: 'pipe'});
+  const body = readFileSync(artifact, 'utf8');
+  const header = body.slice(0, body.indexOf('// ==/UserScript=='));
+  assert.match(header, /^\/\/ ==UserScript==/);
+  assert.match(header, /\/\/ @version\s+0\.1\.0/);
+  assert.match(header, /\/\/ @match\s+https:\/\/www\.bilibili\.com\/video\/\*/);
+  assert.match(header, /\/\/ @grant\s+GM_xmlhttpRequest/);
+  assert.match(header, /\/\/ @connect\s+127\.0\.0\.1/);
+  assert.match(header, /\/\/ @connect\s+localhost/);
+  assert.match(header, /\/\/ @noframes/);
+  assert.equal(/[^.\w]require\s*\(/.test(body), false);
+  assert.equal(/\beval\s*\(/.test(body), false);
+  assert.equal(/\bchrome\./.test(body), false);
+  assert.equal(/\blocalStorage\s*[.[]|\bsessionStorage\s*[.[]/.test(body), false);
+  assert.equal(/cdn\.|unpkg\.com|jsdelivr/.test(body), false);
+});
+test('built artifact runs end to end in a synthetic video page with GM shims', async t => {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'https://www.bilibili.com/video/BV1GJ411x7h7/', runScripts: 'outside-only', pretendToBeVisual: true
+  });
+  const values = new Map();
+  const requests = [];
+  dom.window.GM_getValue = (key, fallback) => values.has(key) ? values.get(key) : fallback;
+  dom.window.GM_setValue = (key, value) => values.set(key, value);
+  dom.window.GM_registerMenuCommand = (text, fn) => { dom.window.__menu = {text, fn}; };
+  dom.window.GM_xmlhttpRequest = options => {
+    requests.push(options);
+    return {abort() { options.onabort?.(); }};
+  };
+  createFixture(dom.window.document, {count: 1, replies: 1});
+  dom.window.eval(readFileSync(artifact, 'utf8'));
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal(typeof dom.window.__menu?.fn, 'function', 'manager menu entry must be registered');
+  const panel = dom.window.document.querySelector('[data-bili-fish-owned="panel"]');
+  assert.ok(panel, 'floating panel must render');
+  const state = JSON.parse(values.get('biliFish.state.v1'));
+  assert.equal(state.config.aiEnabled, false);
+  // Opt in through the real settings panel, then score explicitly.
+  dom.window.__menu.fn();
+  const host = dom.window.document.querySelector('[data-bili-fish-owned="settings"]');
+  assert.ok(host, 'settings host must be attached');
+  const app = dom.window.BiliFishMain.start({document: dom.window.document, window: dom.window});
+  assert.ok(app, 'start must succeed with GM storage');
+  app.settings.open();
+  const {fields} = app.settings;
+  fields.aiEnabled.checked = true;
+  fields.apiBase.value = 'http://127.0.0.1:8790';
+  fields.serviceKey.value = 'bundle-key';
+  fields.enabled.form.dispatchEvent(new dom.window.Event('submit', {cancelable: true}));
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(requests.length, 0, 'saving settings must not send comments');
+  const scoring = app.controller.scoreLoaded();
+  for (let i = 0; i < 50 && !requests.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].headers['X-API-Key'], 'bundle-key');
+  const payload = JSON.parse(requests[0].data);
+  assert.equal(payload.comments.length, 2);
+  requests[0].onload({status: 200, responseText: JSON.stringify({results: payload.comments.map(comment => ({id: comment.id, p_fish: 0.91}))})});
+  await scoring;
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const record = app.controller.inspect().records[0];
+  assert.equal(record.score, 0.91);
+  assert.match(record.row.textContent, /模型估计 0\.910/);
+  assert.equal(dom.window.document.documentElement.outerHTML.includes('bundle-key'), false);
+  app.controller.dispose(); dom.window.close();
+});

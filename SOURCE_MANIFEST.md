@@ -19,6 +19,8 @@ Launcher runtime tree SHA-256: `1b875e2b31f53a07013f14128c8d9084255e7c1f535d8225
 | `server/server_api.py` | `ec2cc3e722a21a7a27947ad43275ef44204e1394` | `20a378e05a2179df5ab83a0d656af1f02960b1ee01dd29d0a3f7277ba1103d62` |
 | `server/config.example.json` | `7ad7f78df38c12f23991a591146c527afe9b86ca` | `91da73b4951e8e5545460adece85881fec75eadd258cfdddf99bd56ab1c28488` |
 
-`server/tests/test_server_api.py` is included with the integrated source. Frozen bundles write `SHA256SUMS` and its outer `.sha256` sidecar as UTF-8/ASCII with LF line endings, including on Windows.
+`server/tests/test_server_api.py` is included with the integrated source.
+
+v0.1 candidate also records root `LICENSE` blob `886cb6c1e3e1318e5cb30090137c554c3a95604d` (MIT, Copyright (c) 2026 mtongle) and ships `THIRD_PARTY_NOTICES.md` plus `licenses/` mirrors with every release artifact. Frozen bundles write `SHA256SUMS` and its outer `.sha256` sidecar as UTF-8/ASCII with LF line endings, including on Windows.
 
 最终 packaging SHA 是包含本清单的打包分支提交 SHA；构建脚本拒绝 dirty worktree，并为每个目标平台分别生成带该 SHA 的 one-folder 目录。GitHub Actions artifacts 是 CI 验证产物，不代表正式 release。

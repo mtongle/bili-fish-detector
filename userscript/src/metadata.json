@@ -1,0 +1,21 @@
+{
+  "name": "大肥鱼评论助手（本地评分）",
+  "namespace": "https://github.com/mtongle/bili-fish-detector",
+  "version": "0.1.0",
+  "description": "在 B 站视频页手动折叠/隐藏评论，并可主动请求本机 fish-detector 服务显示模型估计。默认不发送评论。",
+  "author": "mtongle",
+  "license": "MIT",
+  "match": "https://www.bilibili.com/video/*",
+  "runAt": "document-idle",
+  "grants": [
+    "GM_getValue",
+    "GM_setValue",
+    "GM_registerMenuCommand",
+    "GM_xmlhttpRequest"
+  ],
+  "connects": [
+    "127.0.0.1",
+    "localhost"
+  ],
+  "copyright": "2026 mtongle"
+}
