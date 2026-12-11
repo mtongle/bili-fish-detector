@@ -85,6 +85,25 @@ test('chunked responses without Content-Length stop at the byte cap and cancel t
   assert.equal(result.code, 'API_PROTOCOL');
   assert.equal(cancelled, true);
 });
+test('advertised oversized Content-Length cancels a real ReadableStream without reading it', async () => {
+  let cancelled = false;
+  const stream = new ReadableStream({
+    pull(controller) {
+      controller.enqueue(new Uint8Array([123]));
+    },
+    cancel() { cancelled = true; }
+  });
+  let realResponse;
+  const {service} = makeService(async () => {
+    realResponse = new Response(stream, {status: 200, headers: {'content-length': String(128 * 1024 + 1)}});
+    return realResponse;
+  });
+  const result = await service.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'comment'}]}, sender);
+  assert.equal(result.code, 'API_PROTOCOL');
+  assert.equal(cancelled, true);
+  const closed = await realResponse.body.getReader().read();
+  assert.equal(closed.done, true);
+});
 test('saving options changes revision, restores storage/key and aborts prior revision', async () => {
   let release;
   const {service, values, writes} = makeService((url, options) => new Promise((resolve, reject) => {

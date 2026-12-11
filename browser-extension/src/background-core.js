@@ -2,6 +2,23 @@
   'use strict';
   const C = root.BiliFishCore || require('./shared.js');
   const MAX_RESPONSE_BYTES = 128 * 1024;
+  async function cancelResponseBody(response) {
+    const body = response?.body;
+    if (!body) return;
+    try {
+      if (typeof body.cancel === 'function') {
+        await body.cancel();
+        return;
+      }
+    } catch {}
+    try {
+      const reader = body.getReader?.();
+      if (reader) {
+        try { await reader.cancel(); } catch {}
+        try { reader.releaseLock(); } catch {}
+      }
+    } catch {}
+  }
   async function readBoundedText(response) {
     const reader = response.body?.getReader?.();
     if (!reader) C.fail('API_PROTOCOL');
@@ -66,7 +83,10 @@
           C.fail(Object.hasOwn(C.errors, code) ? code : 'API_HTTP');
         }
         const contentLength = Number(response.headers.get('content-length'));
-        if (contentLength > MAX_RESPONSE_BYTES) C.fail('API_PROTOCOL');
+        if (contentLength > MAX_RESPONSE_BYTES) {
+          await cancelResponseBody(response);
+          C.fail('API_PROTOCOL');
+        }
         const raw = await readBoundedText(response);
         let payload;
         try { payload = JSON.parse(raw); } catch { C.fail('API_PROTOCOL'); }
@@ -110,6 +130,6 @@
     }
     return {handle, ready};
   }
-  root.BiliFishBackground = {createService, readBoundedText, MAX_RESPONSE_BYTES};
+  root.BiliFishBackground = {createService, readBoundedText, cancelResponseBody, MAX_RESPONSE_BYTES};
   if (typeof module !== 'undefined') module.exports = {createService};
 })(globalThis);
