@@ -103,6 +103,8 @@ def main() -> int:
     parser.add_argument("--out", required=True)
     parser.add_argument("--without-plugins", action="store_true",
                         help="assemble native/Docker-source assets only, for a release without Bilibili plugins")
+    parser.add_argument("--allow-partial", action="store_true",
+                        help="allow fewer than four native platforms (local pre-CI validation only)")
     args = parser.parse_args()
 
     source_sha = args.source_sha.strip()
@@ -117,8 +119,10 @@ def main() -> int:
     if not natives:
         fail(f"no native archives under {native_dir}")
     missing_platforms = [name for name in PLATFORMS if not any(name in path.name for path in natives)]
-    if missing_platforms:
+    if missing_platforms and not args.allow_partial:
         fail(f"missing native platforms: {missing_platforms}")
+    if missing_platforms:
+        print(f"WARNING: partial native set for local validation: {missing_platforms}")
 
     assets: list[dict] = []
     for archive in natives:
@@ -169,6 +173,7 @@ def main() -> int:
     manifest = {"release_tag": versions["release_tag"], "source_sha": source_sha,
                 "generated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "components": versions, "plugins_included": not args.without_plugins,
+                "partial": bool(missing_platforms),
                 "assets": sorted(assets, key=lambda item: item["name"]),
                 "sha256sums": {"name": sums.name, "bytes": sums.stat().st_size,
                                "sha256": sha256(sums)}}
