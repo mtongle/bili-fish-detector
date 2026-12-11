@@ -384,7 +384,7 @@ def l2_normalize(arr: np.ndarray) -> np.ndarray:
     if unstable.any():
         rows = arr[unstable]
         scales = np.max(np.abs(rows), axis=1, keepdims=True)
-        scales[scales == 0] = 1.0  # Preserve the existing zero-vector contract.
+        scales[scales == 0] = 1.0
         scaled = rows / scales
         scaled_norms = np.linalg.norm(scaled, axis=1, keepdims=True)
         scaled_norms[scaled_norms == 0] = 1.0
