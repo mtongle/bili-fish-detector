@@ -496,21 +496,20 @@ class TestProviderValidation(unittest.TestCase):
         finally:
             mock_server.close()
 
-    def test_mock_ollama_rejects_wrong_tag_and_requires_override(self):
-        mock_server = LocalMockProvider(tags=["embeddinggemma:latest"])
+    def test_mock_ollama_rejects_wrong_and_non_default_tags_without_override(self):
+        mock_server = LocalMockProvider(tags=["embeddinggemma:latest", "nomic-embed-text:latest"])
         try:
             with self.assertRaises(LauncherError) as caught:
                 validate_provider("ollama", api_base=mock_server.base + "/v1", ollama_base=mock_server.base,
                                   model="embeddinggemma-2:latest", key_source="mock-key")
             self.assertEqual(caught.exception.stage, "model_unavailable")
-            with self.assertRaises(LauncherError) as caught:
-                validate_provider("ollama", api_base=mock_server.base + "/v1", ollama_base=mock_server.base,
-                                  model="embeddinggemma:latest", key_source="mock-key")
-            self.assertEqual(caught.exception.stage, "model_identity")
-            result = validate_provider("ollama", api_base=mock_server.base + "/v1", ollama_base=mock_server.base,
-                                       model="embeddinggemma:latest", key_source="mock-key",
-                                       allow_unverified_model=True)
-            self.assertEqual(result["semantic_compatibility"], "unverified")
+            for model in ("embeddinggemma:latest", "nomic-embed-text:latest"):
+                with self.subTest(model=model), self.assertRaises(LauncherError) as caught:
+                    validate_provider("ollama", api_base=mock_server.base + "/v1", ollama_base=mock_server.base,
+                                      model=model, key_source="mock-key")
+                self.assertEqual(caught.exception.stage, "model_identity")
+                self.assertIn("pinned classifier API", str(caught.exception))
+            self.assertEqual(mock_server.authorization, [])
         finally:
             mock_server.close()
 
@@ -734,6 +733,168 @@ class TestStatusDoctor(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertTrue({"process_alive", "api_ready", "embedding_ready", "provider", "model",
                              "model_state", "hardware", "log_path", "stage", "hint"}.issubset(result))
+
+
+class TestRunningIdentity(unittest.TestCase):
+    def test_status_reports_running_identity_not_caller_environment(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {
+                "FISH_DATA_DIR": temp, "FISH_EMBEDDING_PROVIDER": "embedded"}, clear=True):
+            layout = Layout.from_env(); layout.ensure()
+            saved = default_config()
+            saved["launcher_provider"] = "openai"
+            write_json_atomic(layout.config, saved)
+            write_json_atomic(layout.api_config, {
+                "embedding_provider": "openai", "api_base": "http://127.0.0.1:9/v1",
+                "embedding_model": "embeddinggemma-2:latest", "host": "127.0.0.1", "port": 9})
+            write_json_atomic(layout.api_pid, {
+                "pid": os.getpid(), "marker": "--fish-launcher-api", "token": "token",
+                "_launcher_provider": "openai"})
+            health = {"status": "ok", "embedding": {
+                "provider": "openai", "api_base": "http://127.0.0.1:9/v1",
+                "model": "embeddinggemma-2:latest"}, "embedding_probe": {"ok": True}}
+            with mock.patch("fish_launcher.lifecycle._record_owned", return_value=True), \
+                 mock.patch("fish_launcher.lifecycle.http_json",
+                            side_effect=[(200, {"status": "ok"}), (200, health)]):
+                result = status(layout, include_hardware=False)
+            self.assertEqual(result["provider"], "openai")
+            self.assertEqual(result["requested_provider"], "embedded")
+            self.assertEqual(result["identity_source"], "running")
+            self.assertEqual(result["config_state"], "conflict")
+            self.assertEqual([item["field"] for item in result["config_conflicts"]],
+                             ["provider", "api_base", "port", "sidecar_port"])
+            self.assertNotIn("embedded int8", result["semantic_contract"]["semantic_compatibility"])
+            self.assertIn("external provider", result["semantic_contract"]["semantic_compatibility"])
+            self.assertEqual((result["host"], result["port"]), ("127.0.0.1", 9))
+            self.assertTrue(result["embedding_ready"])
+
+    def test_status_flags_live_identity_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {
+                "FISH_DATA_DIR": temp}, clear=True):
+            layout = Layout.from_env(); layout.ensure()
+            write_json_atomic(layout.config, default_config())
+            write_json_atomic(layout.api_config, {
+                "embedding_provider": "openai", "api_base": "http://127.0.0.1:9/v1",
+                "embedding_model": "embeddinggemma-2:latest", "host": "127.0.0.1", "port": 9})
+            write_json_atomic(layout.api_pid, {
+                "pid": os.getpid(), "marker": "--fish-launcher-api", "token": "token",
+                "_launcher_provider": "openai"})
+            health = {"status": "ok", "embedding": {
+                "provider": "openai", "api_base": "http://127.0.0.1:9/v1",
+                "model": "different-model:latest"}, "embedding_probe": {"ok": True}}
+            with mock.patch("fish_launcher.lifecycle._record_owned", return_value=True), \
+                 mock.patch("fish_launcher.lifecycle.http_json",
+                            side_effect=[(200, {"status": "ok"}), (200, health)]):
+                result = status(layout, include_hardware=False)
+            self.assertFalse(result["embedding_ready"])
+            self.assertEqual(result["stage"], "running_identity_mismatch")
+            self.assertEqual(result["model_state"], "running_identity_mismatch")
+
+
+class TestProcessFailClosed(unittest.TestCase):
+    """Public CLI behavior across processes: no reuse, no probe, no orphan PID."""
+
+    def _run(self, data: Path, args: list[str], **extra: str) -> subprocess.CompletedProcess[str]:
+        env = {name: value for name, value in os.environ.items()
+               if not name.startswith("FISH_") and name != "PYTHONPATH"}
+        env.update({"FISH_DATA_DIR": str(data), "PYTHONPATH": str(ROOT / "launcher"),
+                    "FISH_HOST": "127.0.0.1"})
+        env.update(extra)
+        return subprocess.run([sys.executable, "-m", "fish_launcher", *args], cwd=ROOT, env=env,
+                              text=True, capture_output=True, timeout=120, check=False)
+
+    def test_process_conflicting_provider_does_not_reuse_or_route_to_old_provider(self):
+        mock_server = LocalMockProvider()
+        data = Path(tempfile.mkdtemp()) / "data"
+        port = _free_port()
+        common = {"FISH_EMBEDDING_PROVIDER": "openai", "FISH_API_BASE": mock_server.base + "/v1",
+                  "FISH_EMB_MODEL": "embeddinggemma-2:latest", "FISH_EMB_KEY": "process-mock-key",
+                  "FISH_PORT": str(port)}
+        try:
+            started = self._run(data, ["start"], **common)
+            self.assertEqual(started.returncode, 0, started.stderr + started.stdout)
+            pid_record = json.loads((data / "run/server.pid").read_text())
+            api_before = (data / "run/api-config.json").read_bytes()
+            config_before = (data / "config.json").read_bytes()
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=10) as response:
+                requests_before = json.load(response)["requests"]
+            posts_before = len(mock_server.authorization)
+
+            conflict = self._run(data, ["start"], **{**common,
+                                                      "FISH_EMBEDDING_PROVIDER": "embedded"})
+            self.assertEqual(conflict.returncode, 1, conflict.stderr + conflict.stdout)
+            self.assertIn("config_conflict", conflict.stderr)
+            for forbidden in ("reused: True", "embedding_ready: True", "provider: embedded"):
+                self.assertNotIn(forbidden, conflict.stdout)
+            self.assertEqual(json.loads((data / "run/server.pid").read_text())["pid"], pid_record["pid"])
+            self.assertEqual((data / "run/api-config.json").read_bytes(), api_before)
+            self.assertEqual((data / "config.json").read_bytes(), config_before)
+            self.assertFalse((data / "run/embedder.pid").exists())
+            self.assertEqual(len(mock_server.authorization), posts_before,
+                             "the failed embedded start must not probe the old provider")
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=10) as response:
+                self.assertEqual(json.load(response)["requests"], requests_before,
+                                 "no score may be routed to the old provider")
+
+            observed = self._run(data, ["status", "--json"],
+                                 **{**common, "FISH_EMBEDDING_PROVIDER": "embedded"})
+            self.assertEqual(observed.returncode, 0, observed.stderr)
+            status_data = json.loads(observed.stdout)
+            self.assertEqual(status_data["provider"], "openai")
+            self.assertEqual(status_data["requested_provider"], "embedded")
+            self.assertEqual(status_data["identity_source"], "running")
+            self.assertEqual(status_data["config_state"], "conflict")
+            self.assertTrue(status_data["embedding_ready"])
+            self.assertIn("external provider", status_data["semantic_contract"]["semantic_compatibility"])
+        finally:
+            if (data / "run/server.pid").exists():
+                self._run(data, ["stop"], **common)
+            mock_server.close()
+
+    def test_process_non_default_ollama_tag_fails_before_api_spawn(self):
+        mock_server = LocalMockProvider(tags=["embeddinggemma-2:latest", "nomic-embed-text:latest"])
+        root = Path(tempfile.mkdtemp())
+        port = _free_port()
+        common = {"FISH_EMBEDDING_PROVIDER": "ollama", "FISH_API_BASE": mock_server.base + "/v1",
+                  "FISH_OLLAMA_BASE": mock_server.base,
+                  "FISH_EMB_MODEL": "nomic-embed-text:latest", "FISH_PORT": str(port)}
+        try:
+            flagged = self._run(root / "flag", ["start", "--allow-unverified-model"], **common)
+            self.assertEqual(flagged.returncode, 1, flagged.stderr + flagged.stdout)
+            self.assertIn("unsupported_option", flagged.stderr)
+            self.assertIn("embeddinggemma-2:latest", flagged.stderr)
+            for forbidden in ("api_ready: True", "embedding_ready: True", "reused: True"):
+                self.assertNotIn(forbidden, flagged.stdout)
+
+            configured = root / "config"
+            configured.mkdir()
+            write_json_atomic(configured / "config.json", {
+                "launcher_provider": "ollama", "embedding_provider": "ollama",
+                "api_base": mock_server.base + "/v1",
+                "embedding_model": "nomic-embed-text:latest", "allow_unverified_model": True,
+                "host": "127.0.0.1", "port": port})
+            persisted = self._run(configured, ["start"], **common)
+            self.assertEqual(persisted.returncode, 1, persisted.stderr + persisted.stdout)
+            self.assertIn("unsupported_option", persisted.stderr)
+
+            tag_only = root / "tag"
+            tag_only.mkdir()
+            write_json_atomic(tag_only / "config.json", {
+                "launcher_provider": "ollama", "embedding_provider": "ollama",
+                "api_base": mock_server.base + "/v1",
+                "embedding_model": "nomic-embed-text:latest",
+                "host": "127.0.0.1", "port": port})
+            unbacked = self._run(tag_only, ["start"], **common)
+            self.assertEqual(unbacked.returncode, 1, unbacked.stderr + unbacked.stdout)
+            self.assertIn("model_identity", unbacked.stderr)
+
+            for directory in (root / "flag", configured, tag_only):
+                self.assertFalse((directory / "run/server.pid").exists())
+                self.assertFalse((directory / "run/embedder.pid").exists())
+            self.assertEqual(mock_server.authorization, [])
+            with self.assertRaises(OSError):
+                socket.create_connection(("127.0.0.1", port), timeout=0.3).close()
+        finally:
+            mock_server.close()
 
 
 class TestLocalApiSmoke(unittest.TestCase):

@@ -21,7 +21,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--download", action="store_true", help="Explicitly allow the verified embedded model download")
     s.add_argument("--degraded", action="store_true", help="Keep the API process alive when readiness validation fails")
     s.add_argument("--interactive", action="store_true", help="Run first-run provider setup")
-    s.add_argument("--allow-unverified-model", action="store_true", help="Allow an explicitly selected non-default Ollama tag; compatibility remains unverified")
+    s.add_argument("--allow-unverified-model", action="store_true", help="Unsupported: the pinned API requires embeddinggemma-2:latest; this now fails closed before spawning")
     for name in ("status", "doctor"):
         p = sub.add_parser(name)
         p.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout")

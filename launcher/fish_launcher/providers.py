@@ -99,7 +99,7 @@ def _vector_from_response(result: dict, model: str) -> list[float]:
 
 
 def validate_provider(provider: str, *, api_base: str, model: str, key_source: str | None,
-                      timeout: float = 4.0, allow_unverified_model: bool = False,
+                      timeout: float = 4.0,
                       ollama_base: str = OLLAMA_BASE,
                       opener: Callable = urllib.request.urlopen) -> dict:
     if provider not in {"openai", "ollama", "embedded"}:
@@ -129,11 +129,11 @@ def validate_provider(provider: str, *, api_base: str, model: str, key_source: s
         if model not in names:
             raise LauncherError(f"Ollama does not have the exact model tag {model!r}; found: {sorted(names)}.",
                                 stage="model_unavailable",
-                                hint=f"Pull {DEFAULT_MODEL!r} in Ollama, then retry. Use --allow-unverified-model only for an explicitly chosen alternate tag.")
-        if model != DEFAULT_MODEL and not allow_unverified_model:
-            raise LauncherError(f"Ollama model {model!r} is not the project's default identity {DEFAULT_MODEL!r}.",
+                                hint=f"Pull {DEFAULT_MODEL!r} in Ollama, then retry. Alternate tags are unsupported by the pinned API.")
+        if model != DEFAULT_MODEL:
+            raise LauncherError(f"Ollama model {model!r} is unsupported by the pinned classifier API, which requires {DEFAULT_MODEL!r}.",
                                 stage="model_identity",
-                                hint="Pass --allow-unverified-model to proceed with semantic compatibility marked unverified.")
+                                hint="Use the exact default tag; no override can enable an alternate Ollama tag.")
     base = api_base.rstrip("/")
     result = _request_json("POST", base + "/embeddings",
                            payload={"model": model, "input": "launcher readiness probe"},

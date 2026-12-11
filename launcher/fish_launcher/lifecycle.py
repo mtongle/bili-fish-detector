@@ -12,9 +12,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
-from .config import (Layout, api_config, ensure_api_key, launcher_config, load_config,
-                     write_json_atomic, write_secret)
+from .config import (DEFAULT_MODEL, Layout, api_config, ensure_api_key, launcher_config,
+                     load_config, write_json_atomic, write_secret)
 from .entry import child_command, resource_roots
 from .errors import LauncherError
 from .hardware import detect_hardware
@@ -35,6 +36,105 @@ def _log(layout: Layout, message: str) -> None:
 def _api_url(cfg: dict) -> str:
     host = "127.0.0.1" if cfg["host"] in {"0.0.0.0", "::"} else cfg["host"]
     return f"http://{host}:{int(cfg['port'])}"
+
+
+def _read_json(path: Path) -> dict | None:
+    """Read a trusted launcher record; never guess when it is missing or malformed."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _embedded_side_port(cfg: dict) -> int:
+    try:
+        side_port = int(os.environ.get("FISH_EMBEDDED_PORT", cfg.get("launcher_embedded_port", 8791)))
+        if not 1 <= side_port <= 65535:
+            raise ValueError("port is outside 1..65535")
+    except (TypeError, ValueError) as exc:
+        raise LauncherError(f"Invalid embedded port: {exc}", stage="config",
+                            hint="Set FISH_EMBEDDED_PORT or launcher_embedded_port to 1..65535.") from exc
+    return side_port
+
+
+def _requested_identity(cfg: dict) -> dict:
+    """Describe the instance this invocation would start, independent of any running one."""
+    provider = str(cfg["_launcher_provider"])
+    identity = {"provider": provider,
+                "api_base": normalize_api_base(str(cfg.get("api_base", ""))),
+                "model": str(cfg.get("embedding_model", "")),
+                "host": str(cfg.get("host")), "port": int(cfg.get("port"))}
+    if provider == "embedded":
+        side_port = _embedded_side_port(cfg)
+        identity.update({"api_base": normalize_api_base(f"http://127.0.0.1:{side_port}/v1"),
+                         "model": DEFAULT_MODEL, "sidecar_port": side_port})
+    return identity
+
+
+def _running_identity(layout: Layout, record: dict | None) -> dict:
+    """Describe the owned API from persisted launcher records, not the caller's environment."""
+    api = _read_json(layout.api_config) or {}
+    selected = record.get("_launcher_provider") if record else None
+    provider_known = selected in {"openai", "ollama", "embedded"}
+    identity = {"provider": selected if provider_known else "unknown",
+                "provider_known": provider_known,
+                "api_base": None, "model": None,
+                "host": api.get("host"), "port": api.get("port")}
+    api_base = api.get("api_base")
+    if isinstance(api_base, str) and api_base.strip():
+        try:
+            identity["api_base"] = normalize_api_base(api_base)
+        except ValueError:
+            identity["api_base"] = None
+    model = api.get("embedding_model")
+    if isinstance(model, str) and model.strip():
+        identity["model"] = model.strip()
+    if provider_known and api.get("embedding_provider") != api_provider_name(selected):
+        # A PID record and run/api-config.json that disagree are not a trustworthy identity.
+        identity["provider_known"] = False
+        identity["provider"] = "unknown"
+    if provider_known and selected == "embedded" and identity["api_base"]:
+        try:
+            identity["sidecar_port"] = urlsplit(identity["api_base"]).port
+        except ValueError:
+            identity["sidecar_port"] = None
+    return identity
+
+
+def _identity_complete(identity: dict) -> bool:
+    if not identity.get("provider_known") or identity.get("provider") not in {"openai", "ollama", "embedded"}:
+        return False
+    if not identity.get("api_base") or not identity.get("model"):
+        return False
+    if identity.get("host") is None or identity.get("port") is None:
+        return False
+    if identity["provider"] == "embedded" and not identity.get("sidecar_port"):
+        return False
+    return True
+
+
+def _identity_conflicts(requested: dict, running: dict) -> list[dict]:
+    conflicts = []
+    for field in ("provider", "api_base", "model", "host", "port", "sidecar_port"):
+        if field not in requested:
+            continue
+        want, have = requested[field], running.get(field)
+        if field in {"host", "port"}:
+            want, have = str(want), str(have)
+        if want != have:
+            conflicts.append({"field": field, "running": have, "requested": want})
+    return conflicts
+
+
+def _conflict_error(conflicts: list[dict], layout: Layout) -> LauncherError:
+    detail = ", ".join(f"{item['field']} running={item['running']!r} requested={item['requested']!r}"
+                       for item in conflicts)
+    return LauncherError(
+        f"The launcher-owned API is already running with a different configuration ({detail}).",
+        stage="config_conflict",
+        hint=(f"Run fish-detector stop, then start again so {layout.api_config} and the owned API "
+              "use the requested provider; the running process was not modified."))
 
 
 def http_json(url: str, *, method: str = "GET", payload: dict | None = None,
@@ -261,18 +361,58 @@ def status(layout: Layout, *, include_hardware: bool = True) -> dict:
     embed_record = read_pid(layout.embedder_pid)
     api_alive = _record_owned(api_record)
     embed_alive = _record_owned(embed_record)
+    requested = _requested_identity(cfg)
+    running = _running_identity(layout, api_record) if api_alive else None
     base = _api_url(cfg)
+    if running and _identity_complete(running):
+        identity_source = "running"
+        provider = running["provider"]
+        model = running["model"]
+        conflicts = _identity_conflicts(requested, running)
+        config_state = "conflict" if conflicts else "match"
+        host = "127.0.0.1" if running["host"] in {"0.0.0.0", "::"} else running["host"]
+        base = f"http://{host}:{int(running['port'])}"
+    elif api_alive:
+        identity_source = "unknown"
+        provider = model = "unknown"
+        conflicts = []
+        config_state = "unknown"
+    else:
+        identity_source = "requested"
+        provider = requested["provider"]
+        model = requested["model"]
+        conflicts = []
+        config_state = "not_running"
     health_code, health = http_json(base + "/health", timeout=1.0)
     api_ready = health_code == 200 and isinstance(health, dict) and health.get("status") in {"ok", "degraded"}
     deep = None
     if api_alive and api_ready:
         _, deep = http_json(base + "/health?deep=1", timeout=8.0)
     probe = deep.get("embedding_probe") if isinstance(deep, dict) else None
-    embedding_ready = bool(api_alive and api_ready and isinstance(probe, dict) and probe.get("ok") is True)
+    identity_mismatch = None
+    live_embedding = deep.get("embedding") if isinstance(deep, dict) else None
+    if running and _identity_complete(running) and isinstance(live_embedding, dict):
+        live_model = live_embedding.get("model")
+        live_base = live_embedding.get("api_base")
+        if isinstance(live_model, str) and live_model and live_model != running["model"]:
+            identity_mismatch = (f"The running API reports embedding model {live_model!r}, but the persisted "
+                                 f"launcher identity records {running['model']!r}.")
+        elif isinstance(live_base, str) and live_base.strip():
+            try:
+                live_normalized = normalize_api_base(live_base)
+            except ValueError:
+                live_normalized = live_base
+            if live_normalized != running["api_base"]:
+                identity_mismatch = (f"The running API reports embedding base {live_base!r}, but the persisted "
+                                     f"launcher identity records {running['api_base']!r}.")
+    embedding_ready = bool(api_alive and api_ready and identity_mismatch is None
+                           and isinstance(probe, dict) and probe.get("ok") is True)
     if not api_alive:
         model_state = "api_process_not_owned_or_not_running"
     elif not api_ready:
         model_state = "api_process_alive_health_not_ready"
+    elif identity_mismatch:
+        model_state = "running_identity_mismatch"
     elif embedding_ready:
         model_state = "ready"
     elif probe:
@@ -286,14 +426,14 @@ def status(layout: Layout, *, include_hardware: bool = True) -> dict:
     elif not api_ready:
         failure = {"stage": "api_not_ready", "hint": f"Read {layout.server_log}",
                    "message": "The owned API process is alive but /health is not ready."}
+    elif identity_mismatch:
+        failure = {"stage": "running_identity_mismatch",
+                   "hint": f"Inspect {layout.api_config}, then run fish-detector stop and start again.",
+                   "message": identity_mismatch}
     elif not embedding_ready:
         details = (probe or {}).get("error") if isinstance(probe, dict) else None
         failure = {"stage": "embedding_not_ready", "hint": f"Check provider/model configuration and {layout.server_log}",
                    "message": str(details or "Basic /health returned 200, but deep embedding probe did not pass.")}
-    provider = str(cfg["_launcher_provider"])
-    if api_alive and api_record and not os.environ.get("FISH_EMBEDDING_PROVIDER"):
-        provider = str(api_record.get("_launcher_provider", provider))
-    model = str(cfg["embedding_model"])
     runtime = None
     runtime_failure = None
     if provider == "ollama":
@@ -306,17 +446,24 @@ def status(layout: Layout, *, include_hardware: bool = True) -> dict:
     if runtime_failure and include_hardware:
         hardware["runtime_probe_state"] = "unknown"
         hardware["runtime_probe_reason"] = runtime_failure
+    report_host = running["host"] if identity_source == "running" else cfg["host"]
+    report_port = int(running["port"]) if identity_source == "running" else int(cfg["port"])
     return {"process_alive": api_alive, "embedder_process_alive": embed_alive,
             "api_ready": api_ready, "embedding_ready": embedding_ready,
             "provider": provider, "model": model, "model_state": model_state,
             "hardware": hardware, "log_path": str(layout.server_log),
             "launcher_log_path": str(layout.launcher_log), "data_dir": str(layout.root),
-            "port": int(cfg["port"]), "host": cfg["host"],
+            "port": report_port, "host": report_host,
+            "requested_provider": requested["provider"],
+            "identity_source": identity_source,
+            "config_state": config_state,
+            "config_conflicts": conflicts,
             "semantic_contract": {"input": "bare text, stripped, first 600 characters",
                                   "normalization": "L2 after provider response",
                                   "semantic_compatibility": ("unverified" if provider == "ollama"
                                                              else "repository embedded int8" if provider == "embedded"
-                                                             else "external provider; validate against deployment")},
+                                                             else "external provider; validate against deployment" if provider == "openai"
+                                                             else "unknown; stop and restart to record the running identity")},
             "health": health if isinstance(health, dict) else None,
             "deep_health": deep if isinstance(deep, dict) else None,
             "stage": failure["stage"] if failure else None,
@@ -324,12 +471,19 @@ def status(layout: Layout, *, include_hardware: bool = True) -> dict:
             "failure": failure}
 
 
-def _validate_selected_provider(layout: Layout, cfg: dict, provider: str, key_source: str,
-                                allow_unverified_model: bool) -> dict:
+def _validate_selected_provider(layout: Layout, cfg: dict, provider: str, key_source: str) -> dict:
     return validate_provider(provider, api_base=cfg["api_base"], model=cfg["embedding_model"],
                              key_source=key_source, timeout=6.0,
-                             allow_unverified_model=allow_unverified_model,
                              ollama_base=os.environ.get("FISH_OLLAMA_BASE", OLLAMA_BASE))
+
+
+def _unsupported_override() -> LauncherError:
+    return LauncherError(
+        "The --allow-unverified-model override is unsupported: the pinned API (9c9d569) accepts only "
+        "Ollama model 'embeddinggemma-2:latest' and rejects alternate tags at startup.",
+        stage="unsupported_option",
+        hint=("Remove --allow-unverified-model (and allow_unverified_model from config.json) and use the "
+              "exact default tag; no API process was started."))
 
 
 def _stop_started(path: Path) -> None:
@@ -342,11 +496,15 @@ def _stop_started(path: Path) -> None:
 def start(layout: Layout, *, download: bool = False, degraded: bool = False,
           interactive: bool = False, allow_unverified_model: bool = False,
           gui_setup: bool = False, input_fn=input, secret_input_fn=None, output_fn=print) -> dict:
+    if allow_unverified_model:
+        raise _unsupported_override()
     layout.ensure()
     api_child_started = False
     sidecar_started = False
     with single_instance_lock(layout.lock):
         cfg = load_config(layout)
+        if cfg.get("allow_unverified_model"):
+            raise _unsupported_override()
         first_run_download = False
         if not layout.config.exists() and interactive:
             if gui_setup:
@@ -365,6 +523,13 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
         if provider not in {"openai", "ollama", "embedded"}:
             raise LauncherError(f"Unsupported provider {provider!r}.", stage="provider_config",
                                 hint="Choose openai, ollama, or embedded explicitly.")
+        if provider == "ollama" and str(cfg["embedding_model"]) != DEFAULT_MODEL:
+            raise LauncherError(
+                f"Ollama model {cfg['embedding_model']!r} is unsupported: the pinned API (9c9d569) requires "
+                f"the exact tag {DEFAULT_MODEL!r}.",
+                stage="model_identity",
+                hint=("Set FISH_EMB_MODEL or embedding_model to embeddinggemma-2:latest; alternate tags "
+                      "cannot be enabled and no API process was started."))
         if cfg["host"] not in {"127.0.0.1", "localhost", "::1"}:
             warning = f"WARNING: binding API to non-loopback host {cfg['host']!r}."
             output_fn(warning)
@@ -373,6 +538,16 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
         api_record = _prepare_pid(layout.api_pid, "API")
         side_record = _prepare_pid(layout.embedder_pid, "embedder")
         if api_record:
+            running = _running_identity(layout, api_record)
+            if not _identity_complete(running):
+                raise LauncherError(
+                    "A launcher-owned API is running, but its persisted identity is missing or unreadable; refusing to reuse it.",
+                    stage="running_identity_unknown",
+                    hint=(f"Inspect {layout.api_pid} and {layout.api_config}, then run fish-detector stop "
+                          "and start again; the running process was not modified."))
+            conflicts = _identity_conflicts(_requested_identity(cfg), running)
+            if conflicts:
+                raise _conflict_error(conflicts, layout)
             current = status(layout, include_hardware=False)
             if current["api_ready"] and (current["embedding_ready"] or degraded):
                 current["reused"] = True
@@ -406,13 +581,7 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
                 selected_dir = ensure_model(model_dir(model_env, layout.models), allow_download=allow, offline=offline).resolve()
                 if not emb_key:
                     emb_key = _embedding_key_source(layout, provider)
-                try:
-                    side_port = int(os.environ.get("FISH_EMBEDDED_PORT", cfg.get("launcher_embedded_port", 8791)))
-                    if not 1 <= side_port <= 65535:
-                        raise ValueError("port is outside 1..65535")
-                except (TypeError, ValueError) as exc:
-                    raise LauncherError(f"Invalid embedded port: {exc}", stage="config",
-                                        hint="Set FISH_EMBEDDED_PORT or launcher_embedded_port to 1..65535.") from exc
+                side_port = _embedded_side_port(cfg)
                 api_base = f"http://127.0.0.1:{side_port}/v1"
                 model = "embeddinggemma-2:latest"
                 cfg_to_save["api_base"] = api_base
@@ -457,9 +626,9 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
             cfg_to_save["embedding_provider"] = api_provider_name(provider)
             cfg_to_save["api_base"] = api_base
             cfg_to_save["embedding_model"] = model
-            cfg_to_save["allow_unverified_model"] = bool(allow_unverified_model)
+            cfg_to_save.pop("allow_unverified_model", None)
             write_json_atomic(layout.config, cfg_to_save)
-            validation = _validate_selected_provider(layout, cfg_to_save, provider, emb_key, allow_unverified_model)
+            validation = _validate_selected_provider(layout, cfg_to_save, provider, emb_key)
             _log(layout, f"Provider validation passed: {provider} model={model} dimensions={validation['dimensions']}.")
         except LauncherError as exc:
             _log(layout, f"Provider stage {exc.stage} failed: {exc}. {exc.hint}")
@@ -593,7 +762,6 @@ def doctor(layout: Layout) -> dict:
     else:
         try:
             validate_provider(provider, api_base=str(cfg["api_base"]), model=model, key_source=emb_key,
-                              allow_unverified_model=bool(cfg.get("allow_unverified_model")) or os.environ.get("FISH_ALLOW_UNVERIFIED_MODEL") == "1",
                               ollama_base=os.environ.get("FISH_OLLAMA_BASE", OLLAMA_BASE))
             provider_ok = True; provider_detail = f"{provider}/{model}: embeddings response validated"
         except LauncherError as exc:
@@ -609,7 +777,19 @@ def doctor(layout: Layout) -> dict:
     status_result = status(layout, include_hardware=False)
     add("api_health", status_result["api_ready"], "GET /health", "Run start and inspect logs/server.log.")
     add("embedding_probe", status_result["embedding_ready"], "GET /health?deep=1", "Fix provider readiness; basic /health is not embedding readiness.")
+    if status_result.get("config_state") == "conflict":
+        fields = ", ".join(str(item.get("field")) for item in status_result.get("config_conflicts", []))
+        add("running_config", False, f"running API differs from the requested configuration: {fields}",
+            "Run fish-detector stop, then start again with the requested provider.")
+    elif status_result.get("process_alive") and status_result.get("identity_source") == "unknown":
+        add("running_config", False, "the running API identity is not recorded",
+            "Run fish-detector stop and start again to record the running identity.")
+    else:
+        add("running_config", True,
+            f"source={status_result.get('identity_source')} state={status_result.get('config_state')}",
+            "No action required.")
     failed = [item for item in checks if not item["ok"]]
     return {"ok": not failed, "checks": checks, "hardware": hardware,
-            "provider": provider, "model": model, "log_path": str(layout.launcher_log),
+            "provider": status_result.get("provider", provider),
+            "model": status_result.get("model", model), "log_path": str(layout.launcher_log),
             "safe_next_actions": [item["next_action"] for item in failed]}
