@@ -75,9 +75,9 @@ def source_pins() -> tuple[str, str, str, str, str, str]:
         raise RuntimeError("packaging source pin files must contain full 40-character commit SHA values")
     expected_pins = (
         "3b99c1b5046663fc446b238fe7a69b8073d8c6db",
-        "cb30d4129966a03ecea24de6babb80998ac29b81",
-        "0a8a378d181c6af59e1b7899130060ffc32cc799",
-        "cb30d4129966a03ecea24de6babb80998ac29b81",
+        "8cf1b8031d785ce455827f58b67134f409b70fc0",
+        "368e1257073dde435a2a21681eb01da6f7921cb6",
+        "8cf1b8031d785ce455827f58b67134f409b70fc0",
         "9c9d5697feb72cf91596628dd15b15e0988c8957",
     )
     if pins != expected_pins:

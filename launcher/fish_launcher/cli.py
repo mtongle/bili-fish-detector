@@ -10,6 +10,7 @@ from .entry import serve_api
 from .errors import LauncherError
 from .lifecycle import doctor, start, status, stop
 from .sidecar import serve_embedder
+from .trust import configure_frozen_tls
 
 
 def parser() -> argparse.ArgumentParser:
@@ -46,17 +47,18 @@ def _emit(value, machine: bool = False) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = parser()
     args = ap.parse_args(argv)
-    if args.serve_api:
-        return serve_api()
-    if args.serve_embedder:
-        return serve_embedder()
-    if not args.command:
+    if not args.command and not (args.serve_api or args.serve_embedder):
         ap.print_help(sys.stderr)
         return 2
     if args.data_dir:
         os.environ["FISH_DATA_DIR"] = args.data_dir
     layout = Layout.from_env()
     try:
+        configure_frozen_tls()
+        if args.serve_api:
+            return serve_api()
+        if args.serve_embedder:
+            return serve_embedder()
         if args.command == "start":
             first_run = not layout.config.exists()
             has_provider_env = bool(os.environ.get("FISH_EMBEDDING_PROVIDER"))

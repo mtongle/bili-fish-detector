@@ -1,0 +1,8 @@
+# Local one-folder regression build. certifi is also pinned in packaging/requirements-runtime.txt
+# so the shipped native package collects _internal/certifi/cacert.pem.
+PyInstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+numpy==2.5.5
+onnxruntime==1.23.2
+tokenizers==0.23.3
+certifi==2026.11.20

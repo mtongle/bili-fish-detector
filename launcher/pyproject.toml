@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fish-detector-launcher"
-version = "0.1.1"
+version = "0.1.2"
 description = "Local process and provider launcher for fish-detector"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["certifi>=2025.1.31"]
 
 [project.optional-dependencies]
 embedded = ["numpy>=1.24", "onnxruntime>=1.20", "tokenizers>=0.20"]

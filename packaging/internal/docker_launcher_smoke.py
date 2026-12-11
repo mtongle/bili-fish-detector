@@ -183,7 +183,7 @@ def run() -> None:
     manifest = json.loads(manifest_result.stdout)
     if manifest["sources"].get("packaging") != packaging_sha or manifest["sources"].get("api") != EXPECTED_API_SHA:
         raise AssertionError(f"Docker source provenance mismatch: {manifest!r}")
-    if manifest.get("launcher_runtime_tree_sha256") != "bdba94aabef17c84cc3d633f2550a5d7d71714cb7a9161256319ff7626482a0a":
+    if manifest.get("launcher_runtime_tree_sha256") != "82a3df0ac9ff40b3f44bdbd16fce2d6a3ee931494d9d15f29e5bbc1923d95358":
         raise AssertionError("Docker launcher runtime tree attestation differs from reviewed runtime")
     for path in (API_SOURCE, CONFIG_SOURCE):
         relative = "server/" + path.name

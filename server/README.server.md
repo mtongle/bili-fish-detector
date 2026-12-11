@@ -90,7 +90,7 @@ curl -s http://127.0.0.1:8790/v1/score \
 
 ## 部署
 
-> **部署入口状态**：本页后续的直接运行/旧 Compose 示例来自源码部署方式。跨平台用户部署统一走 [PACKAGING.md](../PACKAGING.md) 中的 launcher 包装。API 契约固定使用 `embedding_provider` 与 `FISH_EMB_PROVIDER`；打包分支的 launcher provenance pin 为 `cb30d4129966a03ecea24de6babb80998ac29b81`，runtime 行为来自 `0a8a378d181c6af59e1b7899130060ffc32cc799`。
+> **部署入口状态**：本页后续的直接运行/旧 Compose 示例来自源码部署方式。跨平台用户部署统一走 [PACKAGING.md](../PACKAGING.md) 中的 launcher 包装。API 契约固定使用 `embedding_provider` 与 `FISH_EMB_PROVIDER`；打包分支的 launcher provenance pin 为 `8cf1b8031d785ce455827f58b67134f409b70fc0`，runtime 行为来自 `368e1257073dde435a2a21681eb01da6f7921cb6`。
 
 ### 开发态内部冒烟：本机直接跑
 

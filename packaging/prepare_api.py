@@ -60,7 +60,9 @@ def main() -> int:
                 "api_source": "integrated packaging tree/server",
                 "launcher_runtime_tree_sha256": expected_tree,
                 "model_weights_included": False,
-                "launcher_runtime_behavior": "unchanged from 0a8a378d181c6af59e1b7899130060ffc32cc799"}
+                "launcher_runtime_behavior": "unchanged from 368e1257073dde435a2a21681eb01da6f7921cb6",
+                "launcher_runtime_source": "368e1257073dde435a2a21681eb01da6f7921cb6",
+                "launcher_provenance_evidence": "8cf1b8031d785ce455827f58b67134f409b70fc0"}
     (args.destination / "SOURCE_MANIFEST.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     print(f"Verified integrated API {API_SHA} and launcher runtime tree; no API/model download.")

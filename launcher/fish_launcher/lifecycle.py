@@ -13,7 +13,8 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from .config import Layout, api_config, ensure_api_key, load_config, write_json_atomic, write_secret
+from .config import (Layout, api_config, ensure_api_key, launcher_config, load_config,
+                     write_json_atomic, write_secret)
 from .entry import child_command, resource_roots
 from .errors import LauncherError
 from .hardware import detect_hardware
@@ -74,11 +75,11 @@ def _port_open(host: str, port: int) -> bool:
 def _env_for_child(layout: Layout, cfg: dict, *, api_key: str, emb_key: str,
                    api_base: str, model: str, provider: str | None = None) -> dict[str, str]:
     env = dict(os.environ)
-    env["FISH_CONFIG"] = str(layout.config)
+    env["FISH_CONFIG"] = str(layout.api_config)
     env["FISH_API_KEY"] = api_key
     env["FISH_API_BASE"] = normalize_api_base(api_base)
     env["FISH_EMB_MODEL"] = model
-    selected = os.environ.get("FISH_EMBEDDING_PROVIDER") or provider or cfg.get("embedding_provider", "openai")
+    selected = os.environ.get("FISH_EMBEDDING_PROVIDER") or provider or cfg.get("launcher_provider", "openai")
     env["FISH_EMB_PROVIDER"] = api_provider_name(selected)
     env["FISH_EMBEDDING_PROVIDER"] = selected
     env["FISH_EMB_KEY"] = emb_key
@@ -88,7 +89,8 @@ def _env_for_child(layout: Layout, cfg: dict, *, api_key: str, emb_key: str,
         env["FISH_MODEL_PATH"] = os.environ["FISH_MODEL_PATH"]
     elif cfg.get("model_path"):
         env["FISH_MODEL_PATH"] = str(cfg["model_path"])
-    env.setdefault("FISH_RESOURCE_ROOT", str(Path(__file__).resolve().parents[2]))
+    resource_root = getattr(sys, "_MEIPASS", None) or Path(__file__).resolve().parents[2]
+    env.setdefault("FISH_RESOURCE_ROOT", str(resource_root))
     launcher_root = str(Path(__file__).resolve().parents[1])
     env["PYTHONPATH"] = launcher_root + os.pathsep + env.get("PYTHONPATH", "")
     return env
@@ -100,7 +102,8 @@ def _spawn(layout: Layout, role: str, env: dict[str, str]) -> dict:
     logfile = layout.server_log if role == "api" else layout.launcher_log
     stream = logfile.open("a", encoding="utf-8")
     try:
-        root = os.environ.get("FISH_RESOURCE_ROOT") or str(Path(__file__).resolve().parents[2])
+        root = os.environ.get("FISH_RESOURCE_ROOT") or str(
+            getattr(sys, "_MEIPASS", None) or Path(__file__).resolve().parents[2])
         kwargs = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if os.name == "nt" else {"start_new_session": True}
         process = subprocess.Popen(command, env=env, cwd=root, stdin=subprocess.DEVNULL,
                                    stdout=stream, stderr=stream, **kwargs)
@@ -167,7 +170,7 @@ def _embedding_key_source(layout: Layout, provider: str) -> str:
 
 
 def _config_without_private(data: dict) -> dict:
-    return api_config(data)
+    return launcher_config(data)
 
 
 def first_run_setup(layout: Layout, cfg: dict, *, input_fn=input, secret_input_fn=None,
@@ -193,6 +196,7 @@ def first_run_setup(layout: Layout, cfg: dict, *, input_fn=input, secret_input_f
         if provider is None:
             raise LauncherError("Choose 1, 2, or 3.", stage="first_run", hint="Run start again and select a provider.")
     cfg["_launcher_provider"] = provider
+    cfg["launcher_provider"] = provider
     cfg["embedding_provider"] = api_provider_name(provider)
     if provider == "openai":
         cfg["api_base"] = os.environ.get("FISH_API_BASE") or ask(
@@ -227,10 +231,14 @@ def first_run_setup(layout: Layout, cfg: dict, *, input_fn=input, secret_input_f
     return cfg
 
 
-def _effective_config(layout: Layout, *, launcher_provider: str | None = None) -> dict:
+def _effective_config(layout: Layout) -> dict:
     cfg = load_config(layout)
-    selected = os.environ.get("FISH_EMBEDDING_PROVIDER") or launcher_provider or cfg.get("embedding_provider", "openai")
+    selected = os.environ.get("FISH_EMBEDDING_PROVIDER") or cfg.get("launcher_provider", "openai")
+    if not isinstance(selected, str) or selected not in {"openai", "ollama", "embedded"}:
+        raise LauncherError(f"Unsupported launcher_provider {selected!r}.", stage="config",
+                            hint="Set launcher_provider to openai, ollama, or embedded.")
     cfg["_launcher_provider"] = selected
+    cfg["launcher_provider"] = selected
     cfg["host"] = os.environ.get("FISH_HOST", cfg.get("host", "127.0.0.1"))
     try:
         cfg["port"] = int(os.environ.get("FISH_PORT", cfg.get("port", 8790)))
@@ -340,7 +348,6 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
     with single_instance_lock(layout.lock):
         cfg = load_config(layout)
         first_run_download = False
-        first_run_provider = None
         if not layout.config.exists() and interactive:
             if gui_setup:
                 try:
@@ -353,8 +360,7 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
                 cfg = first_run_setup(layout, cfg, input_fn=input_fn, secret_input_fn=secret_input_fn,
                                       output_fn=output_fn)
             first_run_download = bool(cfg.get("_allow_model_download"))
-            first_run_provider = cfg.get("_launcher_provider")
-        cfg = _effective_config(layout, launcher_provider=first_run_provider)
+        cfg = _effective_config(layout)
         provider = cfg["_launcher_provider"]
         if provider not in {"openai", "ollama", "embedded"}:
             raise LauncherError(f"Unsupported provider {provider!r}.", stage="provider_config",
@@ -394,14 +400,25 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
                                         stage="model_variant", hint="Set FISH_EMBEDDED_VARIANT=int8; q4 is not used as a fallback.")
                 allow = download or os.environ.get("FISH_EMBEDDED_ALLOW_DOWNLOAD") == "1" or first_run_download
                 offline = os.environ.get("FISH_EMBEDDED_OFFLINE") == "1"
-                selected_dir = ensure_model(model_dir(os.environ, layout.models), allow_download=allow, offline=offline)
+                model_env = dict(os.environ)
+                if cfg.get("launcher_embedded_model_dir"):
+                    model_env.setdefault("FISH_EMBEDDED_MODEL_DIR", str(cfg["launcher_embedded_model_dir"]))
+                selected_dir = ensure_model(model_dir(model_env, layout.models), allow_download=allow, offline=offline).resolve()
                 if not emb_key:
                     emb_key = _embedding_key_source(layout, provider)
-                side_port = int(os.environ.get("FISH_EMBEDDED_PORT", "8791"))
+                try:
+                    side_port = int(os.environ.get("FISH_EMBEDDED_PORT", cfg.get("launcher_embedded_port", 8791)))
+                    if not 1 <= side_port <= 65535:
+                        raise ValueError("port is outside 1..65535")
+                except (TypeError, ValueError) as exc:
+                    raise LauncherError(f"Invalid embedded port: {exc}", stage="config",
+                                        hint="Set FISH_EMBEDDED_PORT or launcher_embedded_port to 1..65535.") from exc
                 api_base = f"http://127.0.0.1:{side_port}/v1"
                 model = "embeddinggemma-2:latest"
                 cfg_to_save["api_base"] = api_base
                 cfg_to_save["embedding_model"] = model
+                cfg_to_save["launcher_embedded_port"] = side_port
+                cfg_to_save["launcher_embedded_model_dir"] = str(selected_dir)
                 side_env = _env_for_child(layout, cfg, api_key=api_key, emb_key=emb_key,
                                           api_base=api_base, model=model, provider="embedded")
                 side_env["FISH_EMBEDDED_MODEL_DIR"] = str(selected_dir)
@@ -452,6 +469,7 @@ def start(layout: Layout, *, download: bool = False, degraded: bool = False,
                 raise
             _log(layout, f"Continuing under explicit degraded policy after {exc.stage}.")
 
+        write_json_atomic(layout.api_config, api_config(cfg_to_save))
         api_env = _env_for_child(layout, cfg_to_save, api_key=api_key, emb_key=emb_key,
                                  api_base=api_base, model=model, provider=provider)
         try:
@@ -546,7 +564,10 @@ def doctor(layout: Layout) -> dict:
         emb_key = str(layout.embedding_key)
     model_ok = True
     if provider == "embedded":
-        selected = model_dir(os.environ, layout.models)
+        model_env = dict(os.environ)
+        if cfg.get("launcher_embedded_model_dir"):
+            model_env.setdefault("FISH_EMBEDDED_MODEL_DIR", str(cfg["launcher_embedded_model_dir"]))
+        selected = model_dir(model_env, layout.models)
         model_ok = files_valid(selected)
         add("model", model_ok, f"{selected} (int8 exact manifest)",
             "Run start --download after reviewing the 346 MB int8 model or set FISH_EMBEDDED_MODEL_DIR.")

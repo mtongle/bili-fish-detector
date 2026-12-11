@@ -14,6 +14,7 @@ from .errors import LauncherError
 
 DEFAULT_MODEL = "embeddinggemma-2:latest"
 DEFAULT_API_BASE = "http://new-api:3000/v1"
+LAUNCHER_PROVIDERS = {"openai", "ollama", "embedded"}
 
 
 def default_data_dir(env: Mapping[str, str] | None = None, *, home: Path | None = None,
@@ -41,6 +42,10 @@ class Layout:
     embedder_pid: Path
     lock: Path
     models: Path
+
+    @property
+    def api_config(self) -> Path:
+        return self.root / "run/api-config.json"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Layout":
@@ -72,6 +77,7 @@ def default_config() -> dict:
         "host": "127.0.0.1",
         "port": 8790,
         "embedding_provider": "openai",
+        "launcher_provider": "openai",
     }
 
 
@@ -85,14 +91,39 @@ def load_config(layout: Layout) -> dict:
                             hint="Fix the JSON or move the invalid config and run start again.") from exc
     if not isinstance(data, dict):
         raise LauncherError(f"Config {layout.config} must contain a JSON object.", stage="config")
+    original = dict(data)
+    # Older launchers saved `provider`; 0.1.1 saved only embedding_provider.
+    # Ollama maps one-to-one. Embedded is recovered only from an explicit old
+    # launcher value or an invalid API value that only the launcher accepted.
+    # An OpenAI sidecar URL alone is ambiguous and remains OpenAI.
+    if "launcher_provider" not in data:
+        if data.get("provider") == "embedded":
+            selected = "embedded"
+        else:
+            selected = data.get("embedding_provider", data.get("provider", "openai"))
+        data["launcher_provider"] = selected
+    selected = data["launcher_provider"]
     result = default_config()
     result.update(data)
-    result.pop("provider", None)  # Retire the ambiguous pre-0.1 launcher key.
+    result.pop("provider", None)
+    valid_provider = isinstance(selected, str) and selected in LAUNCHER_PROVIDERS
+    if valid_provider:
+        result["embedding_provider"] = "ollama" if selected == "ollama" else "openai"
+    migration_needed = ("launcher_provider" not in original or "provider" in original or
+                        original.get("embedding_provider") != result["embedding_provider"])
+    if migration_needed and valid_provider:
+        write_json_atomic(layout.config, launcher_config(result))
     return result
 
 
 def api_config(data: dict) -> dict:
-    """Serialize API-owned configuration only; launcher choices stay in memory."""
+    """Project launcher state to the existing API's configuration contract."""
+    return {key: value for key, value in data.items()
+            if key != "provider" and not key.startswith(("_", "launcher_"))}
+
+
+def launcher_config(data: dict) -> dict:
+    """Persist launcher settings plus API settings, without per-run consent."""
     return {key: value for key, value in data.items()
             if key != "provider" and not key.startswith("_")}
 

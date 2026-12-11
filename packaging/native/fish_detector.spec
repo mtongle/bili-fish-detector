@@ -2,7 +2,7 @@ from pathlib import Path
 import os
 import sys
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent.parent
 API_ROOT = ROOT
@@ -29,6 +29,10 @@ for wrapper in (
     "start.sh", "stop.sh", "doctor.sh",
 ):
     datas.append((str(ROOT / "packaging" / "native" / wrapper), "."))
+# Frozen interpreters can ship without a compiled-in CA store. Collect the verified
+# certifi bundle so launcher/fish_launcher/trust.py can fall back to it at
+# _internal/certifi/cacert.pem without ever disabling certificate verification.
+datas += collect_data_files("certifi", includes=["cacert.pem"])
 binaries = []
 launcher_datas, launcher_binaries, launcher_hiddenimports = collect_all("fish_launcher")
 datas += launcher_datas
@@ -36,6 +40,9 @@ binaries += launcher_binaries
 hiddenimports = ["fish_launcher"] + collect_submodules("fish_launcher") + launcher_hiddenimports
 hiddenimports += collect_submodules("fish_embedded")
 hiddenimports.append("numpy")
+hiddenimports.append("certifi")
+# The first-run setup window needs Tcl/Tk collected explicitly, not only transitively.
+hiddenimports += ["tkinter", "tkinter.ttk", "tkinter.messagebox"]
 for package in ("numpy", "onnxruntime", "tokenizers"):
     package_datas, package_binaries, package_hiddenimports = collect_all(package)
     datas += package_datas

@@ -2,7 +2,7 @@
 
 ## 当前交付状态
 
-本统一分支从 packaging source `9c8ad090a84012c6beb9244626c7a7b3a1d428ef` 集成 API commit `9c9d5697feb72cf91596628dd15b15e0988c8957`；其源文件直接位于 `server/`，默认源码 launcher、native build 与 Docker 都读取同一份文件。API lineage 基线仍记录为 `3b99c1b5046663fc446b238fe7a69b8073d8c6db`，不代表该旧 API 是默认源码。launcher provenance/evidence pin 为 `cb30d4129966a03ecea24de6babb80998ac29b81`，其 runtime commit 是 `0a8a378d181c6af59e1b7899130060ffc32cc799`，runtime 行为保持不变。每个构建产物记录最终 packaging source SHA。CI 生成带 SHA-256 校验的短期 GitHub Actions artifact；不创建正式 release 或公开镜像。
+本统一分支从 packaging source `9c8ad090a84012c6beb9244626c7a7b3a1d428ef` 集成 API commit `9c9d5697feb72cf91596628dd15b15e0988c8957`；其源文件直接位于 `server/`，默认源码 launcher、native build 与 Docker 都读取同一份文件。API lineage 基线仍记录为 `3b99c1b5046663fc446b238fe7a69b8073d8c6db`，不代表该旧 API 是默认源码。launcher provenance/evidence pin 为 `8cf1b8031d785ce455827f58b67134f409b70fc0`，其 runtime commit 是 `368e1257073dde435a2a21681eb01da6f7921cb6`（修复 commit `491d1d6aa6ebc51400963343238b6d9e524f654e`：保留 embedded launcher 模式并打包已验证的 TLS 信任根）；provenance commit 只新增证据文件，runtime 逐字节不变。冻结包必须包含 `certifi==2026.11.20`，并把 `certifi/cacert.pem` 收集到 `_internal/certifi/cacert.pem`，否则缺少平台 CA 根的冻结解释器无法通过 HTTPS 下载模型。每个构建产物记录最终 packaging source SHA。CI 生成带 SHA-256 校验的短期 GitHub Actions artifact；不创建正式 release 或公开镜像。
 
 HTTP API 契约由 server/server_api.py 定义：GET /health、带 X-API-Key 的 POST /v1/score、原有字段、状态码和错误语义。API provider 选择字段是 embedding_provider，环境覆盖项是 FISH_EMB_PROVIDER。CI 内部 mock 只验证 API 和打包连通性，不验证真实 embedding 或真实模型推理。
 
@@ -95,4 +95,4 @@ Docker smoke 需要 Docker Engine 与 Compose。从 unified checkout 根目录�
 
 仓库源代码使用 MIT；该许可证不自动涵盖第三方依赖和外部模型权重。权重不放进默认包；单独下载/再分发时须核对并保留模型仓库、模型卡及适用的上游许可/NOTICE。模型下载使用固定 SHA-256 校验，这不替代模型使用/再分发许可审查。Python、NumPy、ONNX Runtime、tokenizers、PyInstaller 等依赖的许可也独立适用。
 
-固定源码：base `3b99c1b5046663fc446b238fe7a69b8073d8c6db`、API `9c9d5697feb72cf91596628dd15b15e0988c8957`、launcher provenance/evidence `cb30d4129966a03ecea24de6babb80998ac29b81`，runtime behavior unchanged from `0a8a378d181c6af59e1b7899130060ffc32cc799`。launcher evidence 记录 macOS 上真实 int8 ONNX 首次网络下载、SHA 校验和 CPU 推理，以及首次设置 Tkinter GUI 显示；它不证明 PyInstaller 包、双击启动、Save-and-start、网络重试/SHA 错误、Ollama/MLX 等价、分类精度、Windows/Linux/GPU。签名/公证无凭据，原生包未签名。
+固定源码：base `3b99c1b5046663fc446b238fe7a69b8073d8c6db`、API `9c9d5697feb72cf91596628dd15b15e0988c8957`、launcher provenance/evidence `8cf1b8031d785ce455827f58b67134f409b70fc0`，runtime behavior from `368e1257073dde435a2a21681eb01da6f7921cb6`（runtime tree SHA-256 `82a3df0ac9ff40b3f44bdbd16fce2d6a3ee931494d9d15f29e5bbc1923d95358`）。launcher evidence 记录 macOS 上真实 int8 ONNX 首次网络下载、SHA 校验和 CPU 推理、首次设置 Tkinter GUI 显示，以及冻结包在无平台 CA 根时使用已验证 `certifi/cacert.pem` 的真实 HTTPS 下载与 embedded 模式持久化回归；它不证明网络重试/SHA 错误、Ollama/MLX 等价、分类精度、Windows/Linux/GPU。签名/公证无凭据，原生包未签名。
