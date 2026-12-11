@@ -57,9 +57,10 @@ def tree_digest(directory: Path) -> str:
                        and "__pycache__" not in item.parts):
         digest.update(path.relative_to(directory).as_posix().encode("utf-8"))
         digest.update(b"\0")
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
+        raw = path.read_bytes()
+        if path.suffix in {".py", ".json", ".md", ".txt"}:
+            raw = raw.replace(b"\r\n", b"\n")
+        digest.update(raw)
     return digest.hexdigest()
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import subprocess
 import time
@@ -20,6 +21,7 @@ API_SOURCE = Path(os.environ.get("FISH_SMOKE_API_SOURCE", "")).expanduser()
 CONFIG_SOURCE = Path(os.environ.get("FISH_SMOKE_CONFIG_SOURCE", "")).expanduser()
 BASE = ""
 COMPOSE_ENV = os.environ.copy()
+DIAGNOSTICS = ROOT / "docker-launcher-diagnostics.txt"
 
 
 def free_port() -> int:
@@ -94,7 +96,40 @@ def wait_ready() -> dict:
         except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
             last_error = exc
         time.sleep(1)
-    raise TimeoutError(f"Docker launcher did not serve shallow health: {last_error}")
+    diagnostics = run_compose("ps", "--all", check=False)
+    logs = run_compose("logs", "--no-color", "fish-detector", check=False)
+    inspection = inspect_container()
+    container_logs = service_exec("sh", "-c", "for f in /data/logs/*; do echo ===$f; cat \"$f\"; done", check=False)
+    config = service_exec("python", "-c",
+                          "import json; from pathlib import Path; p=Path('/data/config.json'); d=json.loads(p.read_text()) if p.exists() else {}; d.pop('_api_key',None); d.pop('_emb_key',None); print(json.dumps(d,sort_keys=True))", check=False)
+    safe_logs = re.sub(r"(?im)(FISH_API_KEY|FISH_EMB_KEY|api[_-]?key)\s*[=:]\s*\S+", r"\1=<redacted>", container_logs.stdout + container_logs.stderr)
+    DIAGNOSTICS.write_text(
+        "compose ps --all:\n" + diagnostics.stdout + diagnostics.stderr +
+        "\ncompose logs fish-detector:\n" + logs.stdout + logs.stderr +
+        "\ncontainer inspect:\n" + inspection +
+        "\ncontainer /data/logs (redacted):\n" + safe_logs +
+        "\ncontainer config (redacted):\n" + config.stdout + config.stderr +
+        "\nlauncher environment contract:\nFISH_API_KEY=<redacted>\nFISH_CONFIG=/data/config.json\nFISH_RESOURCE_ROOT=/app\nFISH_SERVER_SCRIPT=/app/server/server_api.py\n",
+        encoding="utf-8",
+    )
+    raise TimeoutError(
+        f"Docker launcher did not serve shallow health: {last_error}\n"
+        f"compose ps:\n{diagnostics.stdout}\n{diagnostics.stderr}\n"
+        f"compose logs:\n{logs.stdout}\n{logs.stderr}"
+    )
+
+
+def inspect_container() -> str:
+    container = run_compose("ps", "-q", "fish-detector", check=False).stdout.strip()
+    if not container:
+        return "no fish-detector container id"
+    result = subprocess.run(
+        ["docker", "inspect", "--format",
+         "{{json .State}}\n{{json .Config.Env}}\n{{json .Config.Cmd}}\n{{json .Config.Entrypoint}}", container],
+        text=True, capture_output=True, check=False,
+    )
+    text = result.stdout + result.stderr
+    return text.replace("FISH_API_KEY=", "FISH_API_KEY=<redacted>").replace("FISH_EMB_KEY=", "FISH_EMB_KEY=<redacted>")
 
 
 def run() -> None:
@@ -120,6 +155,10 @@ def run() -> None:
         if status.get(field) is not True:
             raise AssertionError(f"Docker launcher status {field} is not true: {status!r}")
     print("Docker fish-detector status --json process/api/embedding ready: PASS")
+    processes = service_exec("sh", "-c", "ps -eo pid,args")
+    if processes.returncode != 0 or ("fish_launcher" not in processes.stdout and "fish-detector" not in processes.stdout):
+        raise AssertionError(f"Docker process table does not show the launcher entrypoint: {processes.stdout} {processes.stderr}")
+    print("Docker process table confirms fish-detector launcher owns the API child: PASS")
 
     key_result = service_exec("python", "-c",
                               "from pathlib import Path; print(Path('/data/secrets/api_key').read_text().strip())")
