@@ -19,3 +19,5 @@ embedded/dist/
 launcher/.venv/
 /api-contract/
 /.venv/
+build/
+dist/
