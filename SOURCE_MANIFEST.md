@@ -6,13 +6,13 @@ API `server/server_api.py` 与 `server/config.example.json` 已直接集成在�
 | Source | 固定 SHA | 用途 |
 |---|---|---|
 | API | `9c9d5697feb72cf91596628dd15b15e0988c8957` | 已集成源码的唯一 HTTP API/provider 契约 |
-| Launcher provenance/evidence | `8cf1b8031d785ce455827f58b67134f409b70fc0` | launcher 固定源码及其只读证据快照 |
-| Launcher runtime behavior | `368e1257073dde435a2a21681eb01da6f7921cb6` | runtime 代码；含 TLS 信任根与 embedded 持久化修复 |
+| Launcher provenance/evidence | `112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b` | launcher 固定源码；provenance 与 runtime 指向同一修复 commit |
+| Launcher runtime behavior | `112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b` | runtime 代码；含 config-conflict fail-closed 与 Ollama tag 契约对齐修复 |
 
 API source SHA: `9c9d5697feb72cf91596628dd15b15e0988c8957`
-Launcher runtime tree SHA-256: `82a3df0ac9ff40b3f44bdbd16fce2d6a3ee931494d9d15f29e5bbc1923d95358`
+Launcher runtime tree SHA-256: `1b875e2b31f53a07013f14128c8d9084255e7c1f535d8225495efc3d507f49b2`
 
-`8cf1b80` 是 `368e125` 的直接子提交，只增加 `launcher/evidence/verify-368e125-macos-arm64.json` 证据记录；`launcher/fish_launcher/` 在两个 commit 之间逐字节相同，因此 runtime 与 provenance pin 指向同一份运行时代码。runtime 修复 commit 为 `491d1d6aa6ebc51400963343238b6d9e524f654e`（保留 embedded launcher 模式并打包已验证的 TLS 信任根），`368e125` 只额外调整隔离的 frozen smoke builder 与 Tk 导入。Evidence 文件不作为产品资源打包；不包含 ONNX 模型权重。launcher runtime 文件树 SHA-256 记录在 `packaging/launcher-runtime-tree.sha256`，每个冻结包还记录所有 source pin、最终 packaging `SOURCE_SHA` 和 `SHA256SUMS`。
+`112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b` 是本次修复 commit：launcher 只用持久化的 pid record 与 `run/api-config.json` 判断已运行实例身份，provider、api_base、model、host/port 或 embedded sidecar port 不一致时以 `config_conflict` 要求显式 stop/start，不会 spawn sidecar 或改写配置；`status` 分别报告运行身份与请求身份，不再按调用者环境声称 provider。pinned API 只接受 `embeddinggemma-2:latest`，因此 `--allow-unverified-model` 与 `allow_unverified_model` 在探测、写配置或启动 API 之前以 `unsupported_option` 失败，其他 Ollama tag 以 `model_identity` 失败。provenance 与 runtime pin 现在指向同一个 commit；`launcher/evidence/verify-368e125-macos-arm64.json` 仍是对更早 `368e125` runtime 的历史证据，不是对当前 runtime 的声明。当前 runtime 由 packaging workflow 在最终 head 上执行 source launcher、四平台 frozen、Docker/root Compose 与跨平台 checksum 校验。Evidence 文件不作为产品资源打包；不包含 ONNX 模型权重。launcher runtime 文件树 SHA-256 记录在 `packaging/launcher-runtime-tree.sha256`，每个冻结包还记录所有 source pin、最终 packaging `SOURCE_SHA` 和 `SHA256SUMS`。
 
 | Integrated API file | Git blob SHA | SHA-256 of LF-normalized content |
 |---|---|---|

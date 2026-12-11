@@ -75,9 +75,9 @@ def source_pins() -> tuple[str, str, str, str, str, str]:
         raise RuntimeError("packaging source pin files must contain full 40-character commit SHA values")
     expected_pins = (
         "3b99c1b5046663fc446b238fe7a69b8073d8c6db",
-        "8cf1b8031d785ce455827f58b67134f409b70fc0",
-        "368e1257073dde435a2a21681eb01da6f7921cb6",
-        "8cf1b8031d785ce455827f58b67134f409b70fc0",
+        "112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b",
+        "112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b",
+        "112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b",
         "9c9d5697feb72cf91596628dd15b15e0988c8957",
     )
     if pins != expected_pins:
@@ -195,10 +195,10 @@ def main() -> int:
             f"API source SHA: {api_sha}",
             "API source location: integrated packaging tree/server (verified against API file SHA-256 pins)",
             f"Launcher provenance SHA: {launcher_sha}",
-            f"Launcher runtime SHA (unchanged in provenance commit): {launcher_runtime_sha}",
-            f"Launcher evidence SHA: {launcher_evidence_sha}",
+            f"Launcher runtime SHA: {launcher_runtime_sha}",
+            f"Launcher evidence/provenance SHA: {launcher_evidence_sha}",
             f"Launcher runtime tree SHA-256: {launcher_runtime_tree_sha}",
-            "Launcher provenance commit adds documentation/evidence only; runtime behavior is unchanged from the runtime SHA.",
+            f"Launcher provenance and runtime pins resolve to the reviewed fix commit {launcher_runtime_sha}.",
             "Embedded ONNX model weights are not included.",
             "",
         )), encoding="utf-8", newline="\n")

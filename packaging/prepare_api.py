@@ -60,9 +60,9 @@ def main() -> int:
                 "api_source": "integrated packaging tree/server",
                 "launcher_runtime_tree_sha256": expected_tree,
                 "model_weights_included": False,
-                "launcher_runtime_behavior": "unchanged from 368e1257073dde435a2a21681eb01da6f7921cb6",
-                "launcher_runtime_source": "368e1257073dde435a2a21681eb01da6f7921cb6",
-                "launcher_provenance_evidence": "8cf1b8031d785ce455827f58b67134f409b70fc0"}
+                "launcher_runtime_behavior": "reviewed launcher fix commit: config-conflict fail-closed and API-aligned Ollama tag validation",
+                "launcher_runtime_source": "112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b",
+                "launcher_provenance_evidence": "112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b"}
     (args.destination / "SOURCE_MANIFEST.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     print(f"Verified integrated API {API_SHA} and launcher runtime tree; no API/model download.")

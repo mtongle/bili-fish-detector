@@ -248,10 +248,10 @@ def verify_archive(archive: Path, expected_source_sha: str) -> tuple[str, int]:
             raise ValueError(f"archive API content differs from reviewed API: {relative}")
     for name, expected_pin in {
         "BASE_SOURCE_SHA": "3b99c1b5046663fc446b238fe7a69b8073d8c6db",
-        "LAUNCHER_SOURCE_SHA": "8cf1b8031d785ce455827f58b67134f409b70fc0",
-        "LAUNCHER_EVIDENCE_SOURCE_SHA": "8cf1b8031d785ce455827f58b67134f409b70fc0",
-        "LAUNCHER_RUNTIME_SOURCE_SHA": "368e1257073dde435a2a21681eb01da6f7921cb6",
-        "LAUNCHER_RUNTIME_TREE_SHA256": "82a3df0ac9ff40b3f44bdbd16fce2d6a3ee931494d9d15f29e5bbc1923d95358",
+        "LAUNCHER_SOURCE_SHA": "112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b",
+        "LAUNCHER_EVIDENCE_SOURCE_SHA": "112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b",
+        "LAUNCHER_RUNTIME_SOURCE_SHA": "112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b",
+        "LAUNCHER_RUNTIME_TREE_SHA256": "1b875e2b31f53a07013f14128c8d9084255e7c1f535d8225495efc3d507f49b2",
     }.items():
         if content(name).decode("ascii").strip() != expected_pin:
             raise ValueError(f"archive source pin differs from reviewed value: {name}")

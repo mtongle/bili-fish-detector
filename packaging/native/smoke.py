@@ -169,8 +169,9 @@ def _assert_pins(bundle: Path) -> Path:
     }
     if LAUNCHER_EVIDENCE_SHA_FILE.read_text(encoding="ascii").strip() != expected["LAUNCHER_SOURCE_SHA"]:
         raise AssertionError("launcher evidence provenance pin differs from final launcher pin")
-    if not expected["LAUNCHER_SOURCE_SHA"].startswith("8cf1b80"):
-        raise AssertionError("unexpected launcher provenance pin")
+    for name, value in expected.items():
+        if len(value) != 40 or any(character not in "0123456789abcdef" for character in value):
+            raise AssertionError(f"{name} is not a full commit SHA")
     for name, value in expected.items():
         actual = (bundle / name).read_text(encoding="ascii").strip()
         if actual != value:
