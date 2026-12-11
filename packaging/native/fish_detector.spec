@@ -22,6 +22,7 @@ datas = [
     (str(ROOT / "PACKAGING.md"), "docs"),
     (str(ROOT / "launcher" / "README.md"), "docs"),
     (str(ROOT / "LICENSE"), "."),
+    (str(ROOT / "THIRD_PARTY_NOTICES.md"), "."),
 ]
 for wrapper in (
     "start.bat", "stop.bat", "doctor.bat",

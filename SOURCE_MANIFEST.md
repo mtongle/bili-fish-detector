@@ -6,13 +6,13 @@ API `server/server_api.py` 与 `server/config.example.json` 已直接集成在�
 | Source | 固定 SHA | 用途 |
 |---|---|---|
 | API | `9c9d5697feb72cf91596628dd15b15e0988c8957` | 已集成源码的唯一 HTTP API/provider 契约 |
-| Launcher provenance/evidence | `112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b` | launcher 固定源码；provenance 与 runtime 指向同一修复 commit |
-| Launcher runtime behavior | `112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b` | runtime 代码；含 config-conflict fail-closed 与 Ollama tag 契约对齐修复 |
+| Launcher provenance/evidence | `311c09e5183032e27b82266e37932a97b1751e32` | launcher 固定源码；provenance 与 runtime 指向同一修复 commit |
+| Launcher runtime behavior | `311c09e5183032e27b82266e37932a97b1751e32` | runtime 代码；含身份记录互证、config-conflict fail-closed、q4 复用前校验与保存 endpoint 保留 |
 
 API source SHA: `9c9d5697feb72cf91596628dd15b15e0988c8957`
-Launcher runtime tree SHA-256: `1b875e2b31f53a07013f14128c8d9084255e7c1f535d8225495efc3d507f49b2`
+Launcher runtime tree SHA-256: `74ac41a13e179e9abb9b5c180a0e7c71e8649492694606b8a2f4e4ab79a652d8`
 
-`112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b` 是本次修复 commit：launcher 只用持久化的 pid record 与 `run/api-config.json` 判断已运行实例身份，provider、api_base、model、host/port 或 embedded sidecar port 不一致时以 `config_conflict` 要求显式 stop/start，不会 spawn sidecar 或改写配置；`status` 分别报告运行身份与请求身份，不再按调用者环境声称 provider。pinned API 只接受 `embeddinggemma-2:latest`，因此 `--allow-unverified-model` 与 `allow_unverified_model` 在探测、写配置或启动 API 之前以 `unsupported_option` 失败，其他 Ollama tag 以 `model_identity` 失败。provenance 与 runtime pin 现在指向同一个 commit；`launcher/evidence/verify-368e125-macos-arm64.json` 仍是对更早 `368e125` runtime 的历史证据，不是对当前 runtime 的声明。当前 runtime 由 packaging workflow 在最终 head 上执行 source launcher、四平台 frozen、Docker/root Compose 与跨平台 checksum 校验。Evidence 文件不作为产品资源打包；不包含 ONNX 模型权重。launcher runtime 文件树 SHA-256 记录在 `packaging/launcher-runtime-tree.sha256`，每个冻结包还记录所有 source pin、最终 packaging `SOURCE_SHA` 和 `SHA256SUMS`。
+`311c09e5183032e27b82266e37932a97b1751e32` 是 v0.1 候选的 launcher 固定 commit：launcher 用 pid record、`run/api-identity.json` 与 `run/api-config.json` 三者互证判断已运行实例身份；身份记录缺失或与 pid/token 不一致时报告 `running_identity_unknown` 且不声明 `embedding_ready`。provider、api_base、model、host/port 或 embedded sidecar port 不一致时以 `config_conflict` 要求显式 stop/start，不会 spawn sidecar 或改写配置；`status` 分别报告运行身份与请求身份，不再按调用者环境声称 provider。pinned API 只接受 `embeddinggemma-2:latest`，因此 `--allow-unverified-model` 与 `allow_unverified_model` 在探测、写配置或启动 API 之前以 `unsupported_option` 失败，其他 Ollama tag 以 `model_identity` 失败。provenance 与 runtime pin 现在指向同一个 commit；`launcher/evidence/verify-368e125-macos-arm64.json` 仍是对更早 `368e125` runtime 的历史证据，不是对当前 runtime 的声明。当前 runtime 由 packaging workflow 在最终 head 上执行 source launcher、四平台 frozen、Docker/root Compose 与跨平台 checksum 校验。Evidence 文件不作为产品资源打包；不包含 ONNX 模型权重。launcher runtime 文件树 SHA-256 记录在 `packaging/launcher-runtime-tree.sha256`，每个冻结包还记录所有 source pin、最终 packaging `SOURCE_SHA` 和 `SHA256SUMS`。
 
 | Integrated API file | Git blob SHA | SHA-256 of LF-normalized content |
 |---|---|---|

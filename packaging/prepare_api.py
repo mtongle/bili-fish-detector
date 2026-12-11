@@ -61,8 +61,8 @@ def main() -> int:
                 "launcher_runtime_tree_sha256": expected_tree,
                 "model_weights_included": False,
                 "launcher_runtime_behavior": "reviewed launcher fix commit: config-conflict fail-closed and API-aligned Ollama tag validation",
-                "launcher_runtime_source": "112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b",
-                "launcher_provenance_evidence": "112ddc1fa6670209b9c9465b6e0cd7e1488e4c4b"}
+                "launcher_runtime_source": "311c09e5183032e27b82266e37932a97b1751e32",
+                "launcher_provenance_evidence": "311c09e5183032e27b82266e37932a97b1751e32"}
     (args.destination / "SOURCE_MANIFEST.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     print(f"Verified integrated API {API_SHA} and launcher runtime tree; no API/model download.")
