@@ -15,12 +15,24 @@ services:
       dockerfile: packaging/internal/Dockerfile
     environment:
       FISH_API_KEY: internal-docker-api-key
-      FISH_EMB_KEY: internal-docker-mock-key
+      FISH_CONFIG: /app/server/config.example.json
+      FISH_EMB_PROVIDER: ollama
+      FISH_EMB_KEY: ""
+      FISH_EMB_MODEL: embeddinggemma-2:latest
       FISH_API_BASE: http://mock-embedding:3000/v1
       FISH_HOST: 0.0.0.0
       FISH_PORT: 8790
     ports:
       - "127.0.0.1:18790:8790"
+    volumes:
+      - type: bind
+        source: ${FISH_SMOKE_API_SOURCE:-../../server/server_api.py}
+        target: /app/server/server_api.py
+        read_only: true
+      - type: bind
+        source: ${FISH_SMOKE_CONFIG_SOURCE:-../../server/config.example.json}
+        target: /app/server/config.example.json
+        read_only: true
     depends_on:
       mock-embedding:
         condition: service_healthy

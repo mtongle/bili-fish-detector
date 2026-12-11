@@ -20,9 +20,9 @@ jobs:
           - name: windows-x64
             os: windows-latest
           - name: macos-arm64
-            os: macos-14
+            os: macos-15
           - name: macos-x64
-            os: macos-13
+            os: macos-15-intel
           - name: linux-x64
             os: ubuntu-latest
     runs-on: ${{ matrix.os }}
@@ -65,8 +65,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - name: Checkout the pending API provider contract
+        id: api-contract
+        uses: actions/checkout@v4
+        with:
+          ref: 65bfc9cf79d6e85e91d16940523e560e2fdfd29d
+          path: api-contract
+          fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Build, start, score, and clean up internal Docker services
+        env:
+          FISH_SMOKE_API_SOURCE: ${{ github.workspace }}/api-contract/server/server_api.py
+          FISH_SMOKE_CONFIG_SOURCE: ${{ github.workspace }}/api-contract/server/config.example.json
+          FISH_SMOKE_API_SHA: 65bfc9cf79d6e85e91d16940523e560e2fdfd29d
         run: python packaging/internal/docker_smoke.py

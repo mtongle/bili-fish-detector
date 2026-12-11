@@ -22,7 +22,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/v1/embeddings":
             self.send_error(404)
             return
-        if self.headers.get("Authorization") != "Bearer internal-docker-mock-key":
+        if self.headers.get("Authorization"):
             self.send_error(401)
             return
         size = int(self.headers.get("Content-Length") or 0)
