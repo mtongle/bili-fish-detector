@@ -41,6 +41,9 @@ jobs:
       - name: Install extension dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Run extension protocol and DOM tests
+        run: npm test
+
       - name: Check JavaScript syntax
         run: |
           set -euo pipefail
