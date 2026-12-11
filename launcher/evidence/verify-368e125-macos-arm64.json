@@ -1,0 +1,95 @@
+{
+  "verification": {
+    "purpose": "independent re-verification of launcher runtime fix 491d1d6 (branch tip 368e125) on macOS arm64",
+    "scope": "frozen one-folder bundle; no development Python, no mock transport, no SSL override, no synthetic vectors",
+    "host": "macOS 27.2.1 arm64",
+    "generated_keys": "generated in isolated temporary data dirs; key values excluded from this record"
+  },
+  "source_identity": {
+    "branch": "codex/fish-launcher-runtime",
+    "head_sha": "368e1257073dde435a2a21681eb01da6f7921cb6",
+    "runtime_fix_commit": "491d1d6aa6ebc51400963343238b6d9e524f654e",
+    "runtime_tree_sha256": "82a3df0ac9ff40b3f44bdbd16fce2d6a3ee931494d9d15f29e5bbc1923d95358",
+    "api_pin": "9c9d5697feb72cf91596628dd15b15e0988c8957",
+    "onnxruntime_pin": "1.23.2",
+    "model_manifest_changed": false
+  },
+  "frozen_bundle": {
+    "path": "/tmp/fish-runtime-fix-368e125-build3/dist/fish-detector",
+    "runtime_source_sha": "368e1257073dde435a2a21681eb01da6f7921cb6",
+    "python": "3.12.10",
+    "certifi": "2026.11.20",
+    "onnxruntime": "1.23.2",
+    "sha256sums_files_verified": 1692,
+    "sha256sums_manifest_sha256": "373ae88e6c49f2834912e5360e40f0377edb601e86b6e16b49e10b4832e634ad",
+    "executable": "Mach-O 64-bit arm64 one-folder bundle"
+  },
+  "defect_1_frozen_tls_trust": {
+    "pre_fix_artifact": "/tmp/fish-old-artifact/fish-detector-9c8ad090a84012c6beb9244626c7a7b3a1d428ef-macos-arm64",
+    "pre_fix_artifact_result": "model_download CERTIFICATE_VERIFY_FAILED after 3 attempts on this same host with SSL_CERT_FILE and SSL_CERT_DIR unset",
+    "pre_fix_artifact_error": "unable to get local issuer certificate (_ssl.c:1010)",
+    "frozen_interpreter_compiled_in_ca_file": "/Library/Frameworks/Python.framework/Versions/3.12/etc/openssl/cert.pem",
+    "frozen_interpreter_compiled_in_ca_present_on_host": false,
+    "frozen_interpreter_platform_roots": 0,
+    "bundled_ca_resource": "/tmp/fish-runtime-fix-368e125-build3/dist/fish-detector/_internal/certifi/cacert.pem",
+    "bundled_ca_resource_present": true,
+    "bundled_ca_bytes": 223646,
+    "bundled_ca_sha256": "bb92c6ac31c92f4f553bffd6bf093db02c858c23e111b0b4df9bafa3fdbe00d1",
+    "ssl_cert_file_seen_by_frozen_children": "/tmp/fish-runtime-fix-368e125-build3/dist/fish-detector/_internal/certifi/cacert.pem",
+    "ssl_cert_dir_seen_by_frozen_children": null,
+    "verify_mode": "CERT_REQUIRED",
+    "check_hostname": true,
+    "trust_roots_loaded": 113,
+    "fallback_rule": "bundled certifi used only when the frozen platform store has zero roots and neither SSL_CERT_FILE nor SSL_CERT_DIR is set",
+    "live_https_download": {
+      "file": "model_quantized.onnx",
+      "bytes": 495165,
+      "expected_bytes": 495165,
+      "sha256": "d06edd601f851c633a2519304cbeb8dc6170d7ceb61b436625c17fb9b6e74953",
+      "expected_sha256": "d06edd601f851c633a2519304cbeb8dc6170d7ceb61b436625c17fb9b6e74953",
+      "ok": true,
+      "note": "targeted regression run in a clean temporary data dir; the full three-file manifest download is recorded in the first-run evidence of the same bundle"
+    }
+  },
+  "defect_2_embedded_launcher_persistence": {
+    "saved_config_launcher_provider": "embedded",
+    "saved_config_embedding_provider": "openai",
+    "saved_config_api_base": "http://127.0.0.1:22736/v1",
+    "api_config_launcher_keys_present": [],
+    "api_config_embedding_provider": "openai",
+    "api_config_api_base": "http://127.0.0.1:22736/v1",
+    "reload_without_gui_provider": "embedded",
+    "reload_without_gui_embedding_ready": true,
+    "reload_without_gui_model_state": "ready",
+    "child_env_FISH_EMBEDDING_PROVIDER": "embedded",
+    "child_env_FISH_EMB_PROVIDER": "openai",
+    "child_env_FISH_API_BASE": "http://127.0.0.1:22736/v1",
+    "sidecar_health": {
+      "backend": "CPUExecutionProvider",
+      "model_loaded": true,
+      "dimensions": 768
+    },
+    "deep_health_embedding_probe_ok": true,
+    "real_score": [
+      {
+        "id": "verify-1",
+        "p_fish": 0.908539,
+        "model": "semantic_lgb"
+      },
+      {
+        "id": "verify-2",
+        "p_fish": 0.001716,
+        "model": "semantic_lgb"
+      }
+    ],
+    "stop": "stopped api and embedder; pid records removed; no listener on 22735/22736",
+    "cancel_path": "frozen first-run window closed without saving -> LauncherError first_run_gui 'First-run setup was cancelled.'; no config.json, no pid records"
+  },
+  "static_checks": {
+    "compileall": "launcher/fish_launcher, launcher/tests, launcher/scripts -> OK",
+    "unit_tests": "44 tests, unittest discover -s launcher/tests -t launcher -> OK (7.3s)",
+    "tls_downgrade_scan": "no CERT_NONE, CERT_OPTIONAL, check_hostname=False or verify_mode=0 in launcher/fish_launcher",
+    "trust_call_site": "fish_launcher/cli.py main() -> configure_frozen_tls() (parent and frozen children)",
+    "config_precedence": "FISH_EMBEDDING_PROVIDER env > persisted launcher_provider > default openai"
+  }
+}
