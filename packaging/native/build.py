@@ -116,7 +116,8 @@ def source_pins() -> tuple[str, str, str, str, str, str]:
 
 def write_checksums(bundle: Path) -> Path:
     rows = []
-    for path in sorted(p for p in bundle.rglob("*") if p.is_file() and p.name != "SHA256SUMS"):
+    for path in sorted(p for p in bundle.rglob("*")
+                       if p.is_file() and p.relative_to(bundle).as_posix() != "SHA256SUMS"):
         hasher = hashlib.sha256()
         with path.open("rb") as source:
             for chunk in iter(lambda: source.read(1024 * 1024), b""):
@@ -124,6 +125,7 @@ def write_checksums(bundle: Path) -> Path:
         rows.append(f"{hasher.hexdigest()}  {path.relative_to(bundle).as_posix()}")
     manifest = bundle / "SHA256SUMS"
     manifest.write_text("\n".join(rows) + "\n", encoding="utf-8", newline="\n")
+    print("SHA256SUMS records every regular file and file symlink by content; directory links are validated but have no content row.")
     return manifest
 
 
