@@ -1,0 +1,15 @@
+{
+  "name": "bili-fish-browser-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-only, opt-in Bilibili comment tools for Chromium MV3",
+  "scripts": {
+    "test": "node --unhandled-rejections=strict --test test/*.test.cjs",
+    "build": "node scripts/build.cjs",
+    "smoke": "node scripts/chromium-smoke.cjs"
+  },
+  "devDependencies": {
+    "jsdom": "31.2.0",
+    "playwright": "1.66.0"
+  }
+}

@@ -1,0 +1,68 @@
+name: Browser extension CI
+
+on:
+  pull_request:
+    paths:
+      - 'browser-extension/**'
+      - '.github/workflows/browser-extension.yml'
+  push:
+    branches:
+      - master
+      - 'mtongle/bili-browser-extension'
+    paths:
+      - 'browser-extension/**'
+      - '.github/workflows/browser-extension.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: browser-extension
+
+jobs:
+  build:
+    name: Test and package MV3 extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: browser-extension/package-lock.json
+
+      - name: Install extension dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run extension protocol and DOM tests
+        run: npm test
+
+      - name: Check JavaScript syntax
+        run: |
+          set -euo pipefail
+          for file in src/*.js scripts/*.cjs test/*.cjs; do
+            node --check "$file"
+          done
+
+      - name: Validate manifest JSON and scope
+        run: node -e "const fs=require('node:fs'); const manifest=JSON.parse(fs.readFileSync('src/manifest.json','utf8')); if(manifest.manifest_version!==3) throw new Error('manifest_version must be 3'); if(manifest.permissions.length!==1 || manifest.permissions[0]!=='storage') throw new Error('unexpected permissions'); if(manifest.host_permissions.join(',')!=='http://127.0.0.1/*,http://localhost/*') throw new Error('unexpected host permissions'); const matches=manifest.content_scripts.flatMap(script=>script.matches); if(matches.length!==1 || matches[0]!=='https://www.bilibili.com/video/*') throw new Error('unexpected content match'); console.log(JSON.stringify({manifestVersion:manifest.manifest_version,permissions:manifest.permissions,hostPermissions:manifest.host_permissions,matches},null,2));"
+
+      - name: Build deterministic unpacked directory and ZIP
+        run: npm run build
+
+      - name: Upload loadable ZIP and build report
+        uses: actions/upload-artifact@v4
+        with:
+          name: bili-fish-browser-extension-${{ github.run_number }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            browser-extension/dist/bili-fish-browser-extension.zip
+            browser-extension/dist/build-report.json

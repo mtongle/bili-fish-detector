@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>本地评论助手 · 设置与隐私</title>
+  <link rel="stylesheet" href="options.css">
+  <script src="shared.js" defer></script>
+  <script src="options.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>本地评论助手</h1>
+  <p class="intro">只在 B 站视频评论区提供临时折叠、隐藏与恢复。模型评分默认关闭，所有结果均为模型估计。</p>
+  <form id="settings">
+    <fieldset>
+      <legend>使用与主动评分</legend>
+      <label class="check"><input type="checkbox" id="enabled"> 启用评论助手（手动操作）</label>
+      <label class="check"><input type="checkbox" id="aiEnabled"> 允许主动请求本机模型评分</label>
+      <p id="consent">启用后仍需在视频页点击「评分已加载评论」。仅将当次已加载的评论正文（每条前 600 字）及临时编号发送到下方本机服务；每次最多 160 条，每批 32 条。新加载评论不会自动发送。</p>
+      <label class="check"><input type="checkbox" id="autoEnabled"> 允许按阈值自动处理本次评分结果（默认关闭）</label>
+      <div class="fields">
+        <label>结果处理方式<select id="mode"><option value="score">仅显示模型估计</option><option value="collapse">达到阈值则折叠正文</option><option value="hide">达到阈值则临时隐藏</option></select></label>
+        <label>阈值（0–1）<input id="threshold" type="number" min="0" max="1" step="0.01" required></label>
+      </div>
+      <p>达到或超过阈值才处理；手动恢复优先。模型估计可能出错，不代表评论事实、用户身份或 B 站处置。</p>
+    </fieldset>
+    <fieldset>
+      <legend>本机服务</legend>
+      <label>API 基址<input id="apiBase" type="url" required spellcheck="false" autocomplete="off" aria-describedby="baseHelp"></label>
+      <p id="baseHelp">默认 http://127.0.0.1:8790。仅允许 http://127.0.0.1 或 http://localhost，可指定端口；不支持公网、路径、账号或查询参数。</p>
+      <label>服务 API Key<input id="serviceKey" type="password" autocomplete="off" maxlength="4096" spellcheck="false" placeholder="留空保留已保存的密钥" aria-describedby="keyHelp"></label>
+      <p id="keyHelp">填写服务的 FISH_API_KEY，不是上游嵌入服务密钥。已保存的密钥不会回显。</p>
+      <label class="check"><input id="clearKey" type="checkbox"> 清除已保存的服务密钥</label>
+      <p>服务未启动、鉴权失败或超时时，页面显示诊断信息并保留评论；不会在后台自动重试。只有主动评分才连接服务。</p>
+    </fieldset>
+    <button type="submit" id="save">保存设置并恢复旧操作</button>
+    <p id="status" role="status" aria-live="polite">正在读取设置…</p>
+  </form>
+  <section aria-labelledby="privacy">
+    <h2 id="privacy">数据与恢复</h2>
+    <p>设置和密钥只保存在当前浏览器的扩展本地存储，不使用同步。密钥仅由扩展后台读取用于 X-API-Key 请求头，不提供给 B 站页面或内容脚本。没有遥测、广告、登录、付费或评论抓取接口。</p>
+    <p>本机 API 可能按其自身配置调用上游嵌入服务；启用评分前请确认该服务的数据处理方式。扩展限制的是浏览器请求目标，不代表上游一定离线。</p>
+    <p>保存任何设置、关闭助手或更换视频，会恢复本助手的旧操作并清除评分。视频页的「恢复」与「一键恢复」随时可用，不会删除、举报或修改 B 站数据。</p>
+    <p>在浏览器扩展管理页停用或卸载后，已打开页面通常在约 1.5 秒内恢复；冻结或休眠页面请刷新。卸载会清除扩展存储，刷新页面可确保所有临时界面消失。</p>
+    <p>仅适用于 https://www.bilibili.com/video/ 下已加载且结构可识别的评论。登录限制、封闭 Shadow DOM 和未来页面变化会被跳过。</p>
+  </section>
+</main>
+</body>
+</html>
