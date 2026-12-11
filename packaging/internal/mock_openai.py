@@ -37,14 +37,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         inputs = payload.get("input")
+        if isinstance(inputs, str):
+            inputs = [inputs]
         if not isinstance(inputs, list):
             self.send_error(400)
             return
         data = [
-            {"index": i, "embedding": [1.0] + [0.01] * 767}
+            {"index": i, "embedding": [1.0] + [0.0] * 767}
             for i, _ in enumerate(inputs)
         ]
-        body = json.dumps({"data": data}).encode("utf-8")
+        body = json.dumps({"model": "embeddinggemma-2:latest", "data": data}).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))

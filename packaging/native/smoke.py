@@ -228,6 +228,15 @@ def _stop_and_check(executable: Path, env: dict[str, str], work_dir: Path, data_
     print(f"FROZEN stop/no PID record remains: PASS (alive={final.get('process_alive')})")
 
 
+def _start_error(result: subprocess.CompletedProcess[str], data_dir: Path) -> str:
+    logs = []
+    for name in ("logs/launcher.log", "logs/server.log"):
+        path = data_dir / name
+        if path.is_file():
+            logs.append(f"{path}:\n{path.read_text(encoding='utf-8', errors='replace')}")
+    return f"rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}\n" + "\n".join(logs)
+
+
 def smoke(bundle: Path) -> None:
     bundle = _assert_pins(bundle)
     binary = "fish-detector.exe" if os.name == "nt" else "fish-detector"
@@ -302,7 +311,7 @@ def smoke(bundle: Path) -> None:
         persisted_env.update({"FISH_EMB_KEY": "synthetic-client-key", "FISH_EMB_PROVIDER": "ollama"})
         started = run_cli(executable, "start", persisted_env, work_dir, timeout=90)
         if started.returncode != 0:
-            raise AssertionError(f"persisted-provider start failed: {started.stdout} {started.stderr}")
+            raise AssertionError(f"persisted-provider start failed: {_start_error(started, data_dir)}")
         persisted = json.loads((data_dir / "config.json").read_text(encoding="utf-8"))
         if persisted.get("embedding_provider") != "openai" or "provider" in persisted:
             raise AssertionError(f"API config contains invalid provider fields: {persisted!r}")
@@ -335,7 +344,7 @@ def smoke(bundle: Path) -> None:
         })
         started = run_cli(executable, "start", ollama_env, work_dir, timeout=90)
         if started.returncode != 0:
-            raise AssertionError(f"environment-provider start failed: {started.stdout} {started.stderr}")
+            raise AssertionError(f"environment-provider start failed: {_start_error(started, data_dir)}")
         persisted = json.loads((data_dir / "config.json").read_text(encoding="utf-8"))
         if persisted.get("embedding_provider") != "ollama" or "provider" in persisted:
             raise AssertionError(f"launcher did not persist only API provider field: {persisted!r}")

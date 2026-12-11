@@ -120,7 +120,7 @@ def wait_ready() -> dict:
 
 
 def inspect_container() -> str:
-    container = run_compose("ps", "-q", "fish-detector", check=False).stdout.strip()
+    container = run_compose("ps", "--all", "-q", "fish-detector", check=False).stdout.strip()
     if not container:
         return "no fish-detector container id"
     result = subprocess.run(
