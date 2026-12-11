@@ -12,7 +12,7 @@ HTTP API 契约由 server/server_api.py 定义：GET /health、带 X-API-Key 的
 
 ### 原生包
 
-发布矩阵为 Windows x64、macOS arm64、macOS x64、Linux x64。下载与当前 release commit SHA 对应的平台目录，解压后通过 start.bat、start.command 或 start.sh 启动；通过对应的 stop.* 停止，通过 doctor.* 检查配置与运行环境。目录中的 Python runtime 和依赖由 PyInstaller one-folder 包提供，用户不需安装 Python、Node 或开发依赖。启动器会将状态、随机服务 API key、PID 与日志写到用户数据目录；安装目录可以只读，也可以包含空格或中文。
+发布矩阵为 Windows x64、macOS arm64、macOS x64、Linux x64。当前只提供带 packaging commit SHA 的 GitHub Actions artifact；下载对应平台目录，解压后通过 start.bat、start.command 或 start.sh 启动；通过对应的 stop.* 停止，通过 doctor.* 检查配置与运行环境。目录中的 Python runtime 和依赖由 PyInstaller one-folder 包提供，用户不需安装 Python、Node 或开发依赖。启动器会将状态、随机服务 API key、PID 与日志写到用户数据目录；安装目录可以只读，也可以包含空格或中文。
 
 ### Docker Compose
 
