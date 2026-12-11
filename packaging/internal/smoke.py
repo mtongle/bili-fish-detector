@@ -95,12 +95,14 @@ def smoke(bundle: Path) -> None:
     env = os.environ.copy()
     for key in (
         "FISH_CONFIG", "FISH_API_KEY", "FISH_EMB_KEY", "FISH_API_BASE",
-        "FISH_EMB_MODEL", "FISH_HOST", "FISH_PORT", "FISH_MODEL_PATH",
+        "FISH_EMB_MODEL", "FISH_EMB_PROVIDER", "FISH_EMBEDDING_PROVIDER",
+        "FISH_HOST", "FISH_PORT", "FISH_MODEL_PATH",
     ):
         env.pop(key, None)
     env.update({
         "FISH_API_KEY": API_KEY,
         "FISH_EMB_KEY": EMBED_KEY,
+        "FISH_EMB_PROVIDER": "openai",
         "FISH_API_BASE": f"http://127.0.0.1:{mock_port}/v1",
         "FISH_HOST": "127.0.0.1",
         "FISH_PORT": str(app_port),

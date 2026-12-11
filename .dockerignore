@@ -3,6 +3,8 @@ __pycache__/
 *.pyo
 .git
 .github
+api-contract/
+launcher/evidence/
 .venv/
 **/.venv/
 **/__pycache__/

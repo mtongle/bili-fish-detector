@@ -1,0 +1,310 @@
+{
+  "initial_data_dir": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-data-cjypby5q",
+  "initial_directory_entries": [],
+  "model_directory_existed_before_start": false,
+  "launcher_version": "0.1.1",
+  "launcher_sha": "cb30d4129966a03ecea24de6babb80998ac29b81",
+  "launcher_runtime_sha": "0a8a378d181c6af59e1b7899130060ffc32cc799",
+  "api_sha": "9c9d5697feb72cf91596628dd15b15e0988c8957",
+  "api_script_sha256": "20a378e05a2179df5ab83a0d656af1f02960b1ee01dd29d0a3f7277ba1103d62",
+  "api_script": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-evidence-1sy2qxfw/api/server/server_api.py",
+  "python": "3.13.18 (main, Oct 26 2026, 13:59:02) [Clang 23.1.3 ]",
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "packages": {
+    "numpy": "2.5.5",
+    "onnxruntime": "1.32.0",
+    "tokenizers": "0.23.3"
+  },
+  "evidence_dir": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-evidence-1sy2qxfw",
+  "api_port": 61790,
+  "sidecar_port": 61791,
+  "environment": {
+    "FISH_DATA_DIR": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-data-cjypby5q",
+    "FISH_CONFIG": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-data-cjypby5q/config.json",
+    "FISH_EMBEDDING_PROVIDER": "embedded",
+    "FISH_EMBEDDED_VARIANT": "int8",
+    "FISH_PORT": "61790",
+    "FISH_HOST": "127.0.0.1",
+    "FISH_EMBEDDED_PORT": "61791",
+    "FISH_SERVER_SCRIPT": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-evidence-1sy2qxfw/api/server/server_api.py",
+    "FISH_RESOURCE_ROOT": "/Users/tongle/orca/workspaces/bili-fish-detector/fish-launcher-runtime",
+    "FISH_MODEL_PATH": "/Users/tongle/orca/workspaces/bili-fish-detector/fish-launcher-runtime/model/semantic_lgb.json"
+  },
+  "commands": [
+    [
+      "/Users/tongle/orca/workspaces/bili-fish-detector/fish-launcher-runtime/.venv/bin/python",
+      "-m",
+      "fish_launcher",
+      "start",
+      "--download"
+    ],
+    [
+      "/Users/tongle/orca/workspaces/bili-fish-detector/fish-launcher-runtime/.venv/bin/python",
+      "-m",
+      "fish_launcher",
+      "status",
+      "--json"
+    ],
+    [
+      "/Users/tongle/orca/workspaces/bili-fish-detector/fish-launcher-runtime/.venv/bin/python",
+      "-m",
+      "fish_launcher",
+      "stop"
+    ]
+  ],
+  "real_embedding": true,
+  "accuracy_equivalence_claimed": false,
+  "start": {
+    "returncode": 0,
+    "elapsed_s": 14.689,
+    "stdout_path": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-evidence-1sy2qxfw/start.stdout",
+    "stderr_path": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-evidence-1sy2qxfw/start.stderr"
+  },
+  "process_records": {
+    "api": {
+      "pid": 29317,
+      "role": "api",
+      "ownership_command_verified": true
+    },
+    "sidecar": {
+      "pid": 29304,
+      "role": "embedder",
+      "ownership_command_verified": true
+    }
+  },
+  "manifest": [
+    {
+      "file": "model_quantized.onnx",
+      "source_url": "https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/resolve/main/onnx/model_quantized.onnx",
+      "expected_size": 495165,
+      "actual_size": 495165,
+      "expected_sha256": "d06edd601f851c633a2519304cbeb8dc6170d7ceb61b436625c17fb9b6e74953",
+      "actual_sha256": "d06edd601f851c633a2519304cbeb8dc6170d7ceb61b436625c17fb9b6e74953"
+    },
+    {
+      "file": "model_quantized.onnx_data",
+      "source_url": "https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/resolve/main/onnx/model_quantized.onnx_data",
+      "expected_size": 313724928,
+      "actual_size": 313724928,
+      "expected_sha256": "278a7ff1248c3618e4bd11a607fc54f7bdc7778854230f3956d3f86bd9db4f3b",
+      "actual_sha256": "278a7ff1248c3618e4bd11a607fc54f7bdc7778854230f3956d3f86bd9db4f3b"
+    },
+    {
+      "file": "tokenizer.json",
+      "source_url": "https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/resolve/main/tokenizer.json",
+      "expected_size": 32170510,
+      "actual_size": 32170510,
+      "expected_sha256": "4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4",
+      "actual_sha256": "4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4"
+    }
+  ],
+  "sidecar_health": {
+    "status": "ok",
+    "model": "embeddinggemma-2:latest",
+    "dimensions": 768,
+    "backend": "CPUExecutionProvider",
+    "model_loaded": true
+  },
+  "embedding_probe": {
+    "items": 2,
+    "dimensions": [
+      768,
+      768
+    ],
+    "finite": [
+      true,
+      true
+    ],
+    "l2_norms": [
+      1.0,
+      1.0
+    ],
+    "indices": [
+      0,
+      1
+    ],
+    "model": "embeddinggemma-2:latest"
+  },
+  "deep_health": {
+    "status": "ok",
+    "version": "2.0.0",
+    "uptime_s": 0.5,
+    "model": {
+      "loaded": true,
+      "tag": "semantic_lgb",
+      "dim": 768,
+      "trees": 300,
+      "max_depth": 14,
+      "path": "/Users/tongle/orca/workspaces/bili-fish-detector/fish-launcher-runtime/model/semantic_lgb.json",
+      "threshold_recommended": 0.9
+    },
+    "load_s": 0.01,
+    "embedding": {
+      "provider": "openai",
+      "api_base": "http://127.0.0.1:61791/v1",
+      "model": "embeddinggemma-2:latest",
+      "bundle_model": "embeddinggemma-2:latest",
+      "model_matches_bundle": true,
+      "feature_convention": "gemma_bare",
+      "batch_size": 32,
+      "batch_delay_ms": 200,
+      "cache_entries": 0
+    },
+    "requests": 0,
+    "embedding_probe": {
+      "ok": true,
+      "latency_ms": 47.8
+    }
+  },
+  "score": {
+    "results": [
+      {
+        "id": "real-onnx-1",
+        "p_fish": 0.003202,
+        "model": "semantic_lgb"
+      },
+      {
+        "id": "real-onnx-2",
+        "p_fish": 0.002003,
+        "model": "semantic_lgb"
+      }
+    ],
+    "warnings": [],
+    "_timing": {
+      "embed_ms": 42.0,
+      "total_ms": 44.6,
+      "server_ms": 44.6
+    }
+  },
+  "score_elapsed_s": 0.045,
+  "status": {
+    "returncode": 0,
+    "elapsed_s": 0.321,
+    "stdout_path": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-evidence-1sy2qxfw/status.stdout",
+    "stderr_path": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-evidence-1sy2qxfw/status.stderr"
+  },
+  "status_json": {
+    "api_ready": true,
+    "data_dir": "/private/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-data-cjypby5q",
+    "deep_health": {
+      "embedding": {
+        "api_base": "http://127.0.0.1:61791/v1",
+        "batch_delay_ms": 200,
+        "batch_size": 32,
+        "bundle_model": "embeddinggemma-2:latest",
+        "cache_entries": 2,
+        "feature_convention": "gemma_bare",
+        "model": "embeddinggemma-2:latest",
+        "model_matches_bundle": true,
+        "provider": "openai"
+      },
+      "embedding_probe": {
+        "latency_ms": 47.8,
+        "ok": true
+      },
+      "load_s": 0.01,
+      "model": {
+        "dim": 768,
+        "loaded": true,
+        "max_depth": 14,
+        "path": "/Users/tongle/orca/workspaces/bili-fish-detector/fish-launcher-runtime/model/semantic_lgb.json",
+        "tag": "semantic_lgb",
+        "threshold_recommended": 0.9,
+        "trees": 300
+      },
+      "requests": 1,
+      "status": "ok",
+      "uptime_s": 0.6,
+      "version": "2.0.0"
+    },
+    "embedder_process_alive": true,
+    "embedding_ready": true,
+    "failure": null,
+    "hardware": {
+      "arch": "arm64",
+      "cpu": "Apple M6",
+      "fallback": "cpu",
+      "gpus": [
+        {
+          "accelerated": false,
+          "backend_present": false,
+          "backend_usable": false,
+          "hardware_backend": "unknown",
+          "name": "Apple M6",
+          "reason": "Hardware exists; this embedded ONNX provider uses CPUExecutionProvider.",
+          "vendor": "Apple"
+        }
+      ],
+      "os": "Darwin",
+      "probe_state": "detected",
+      "reason": "Embedded OnnxEmbedder explicitly uses CPUExecutionProvider.",
+      "selected_backend": "cpu"
+    },
+    "health": {
+      "embedding": {
+        "api_base": "http://127.0.0.1:61791/v1",
+        "batch_delay_ms": 200,
+        "batch_size": 32,
+        "bundle_model": "embeddinggemma-2:latest",
+        "cache_entries": 2,
+        "feature_convention": "gemma_bare",
+        "model": "embeddinggemma-2:latest",
+        "model_matches_bundle": true,
+        "provider": "openai"
+      },
+      "load_s": 0.01,
+      "model": {
+        "dim": 768,
+        "loaded": true,
+        "max_depth": 14,
+        "path": "/Users/tongle/orca/workspaces/bili-fish-detector/fish-launcher-runtime/model/semantic_lgb.json",
+        "tag": "semantic_lgb",
+        "threshold_recommended": 0.9,
+        "trees": 300
+      },
+      "requests": 1,
+      "status": "ok",
+      "uptime_s": 0.6,
+      "version": "2.0.0"
+    },
+    "hint": null,
+    "host": "127.0.0.1",
+    "launcher_log_path": "/private/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-data-cjypby5q/logs/launcher.log",
+    "log_path": "/private/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-data-cjypby5q/logs/server.log",
+    "model": "embeddinggemma-2:latest",
+    "model_state": "ready",
+    "port": 61790,
+    "process_alive": true,
+    "provider": "embedded",
+    "semantic_contract": {
+      "input": "bare text, stripped, first 600 characters",
+      "normalization": "L2 after provider response",
+      "semantic_compatibility": "repository embedded int8"
+    },
+    "stage": null
+  },
+  "success": true,
+  "stop": {
+    "returncode": 0,
+    "elapsed_s": 0.44,
+    "stdout_path": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-evidence-1sy2qxfw/stop.stdout",
+    "stderr_path": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-real-embedded-evidence-1sy2qxfw/stop.stderr"
+  },
+  "cleanup": {
+    "api_pid_record_exists": false,
+    "sidecar_pid_record_exists": false,
+    "processes_remaining": {
+      "api": false,
+      "sidecar": false
+    },
+    "data_dir_removed": true
+  },
+  "elapsed_total_s": 15.67,
+  "download_progress": {
+    "expected_size_announcements": 3,
+    "progress_and_size_messages": 335,
+    "transient_failure_messages": 0,
+    "network_retries_used": 0,
+    "retry_evidence_boundary": "Real network download succeeded on first attempts; the 3-attempt 1s/2s backoff and SHA failure branch passed separate mock transport unit tests."
+  }
+}

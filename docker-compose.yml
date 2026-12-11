@@ -8,12 +8,14 @@ services:
     ports:
       - "${FISH_PORT:-8790}:${FISH_PORT:-8790}"
     environment:
-      FISH_CONFIG: /run/config/config.json
       FISH_DATA_DIR: /data
+      FISH_CONFIG: /data/config.json
       FISH_HOST: 0.0.0.0
       FISH_PORT: ${FISH_PORT:-8790}
+      FISH_EMBEDDING_PROVIDER: ${FISH_EMBEDDING_PROVIDER:-${FISH_EMB_PROVIDER:-openai}}
       FISH_EMB_PROVIDER: ${FISH_EMB_PROVIDER:-openai}
       FISH_API_BASE: ${FISH_API_BASE:-http://new-api:3000/v1}
+      FISH_OLLAMA_BASE: ${FISH_OLLAMA_BASE:-${FISH_API_BASE:-http://new-api:3000/v1}}
       FISH_EMB_MODEL: ${FISH_EMB_MODEL:-embeddinggemma-2:latest}
       FISH_EMB_KEY: ${FISH_EMB_KEY:-}
     extra_hosts:
@@ -21,10 +23,6 @@ services:
     volumes:
       - fish-data:/data
       - fish-models:/models
-      - type: bind
-        source: ${FISH_CONFIG_FILE:-./server/config.example.json}
-        target: /run/config/config.json
-        read_only: true
     user: "10001:10001"
     init: true
     healthcheck:

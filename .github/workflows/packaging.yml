@@ -1,4 +1,4 @@
-name: Packaging smoke
+name: Packaging build and smoke
 
 on:
   pull_request:
@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  native-internal-smoke:
-    name: Internal PyInstaller smoke (${{ matrix.name }})
+  native-launcher-smoke:
+    name: Frozen launcher smoke (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
@@ -30,54 +30,72 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install internal smoke dependencies
-        run: python -m pip install -r packaging/requirements-smoke.txt
-      - name: Build one-folder internal API smoke bundle
-        run: >-
-          python -m PyInstaller --noconfirm --clean
-          --distpath "$RUNNER_TEMP/fish detector smoke dist"
-          --workpath "$RUNNER_TEMP/fish detector smoke build"
-          packaging/internal/server_smoke.spec
-      - name: Start bundle and verify health, auth, and score
-        run: >-
-          python packaging/internal/smoke.py
-          --bundle "$RUNNER_TEMP/fish detector smoke dist/fish-server-internal-smoke"
-      - name: Record checksum and source SHA
-        run: |
-          checksum="$RUNNER_TEMP/fish detector smoke dist/fish-server-internal-smoke-SHA256SUMS"
-          {
-            printf 'Internal dry-run only: %s\n\n' "$GITHUB_SHA"
-            printf 'Source SHA: %s\n\n' "$GITHUB_SHA"
-            printf 'SHA256SUMS follows:\n\n'
-            cat "$checksum"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  docker-internal-smoke:
-    name: Internal Docker API smoke
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - name: Checkout the pending API provider contract
-        id: api-contract
+      - name: Checkout packaging source commit
         uses: actions/checkout@v4
         with:
-          ref: 65bfc9cf79d6e85e91d16940523e560e2fdfd29d
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - name: Checkout fixed API contract
+        uses: actions/checkout@v4
+        with:
+          ref: 9c9d5697feb72cf91596628dd15b15e0988c8957
           path: api-contract
           fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build, start, score, and clean up internal Docker services
+      - name: Install native build dependencies
+        run: python -m pip install -r packaging/requirements-native.txt
+      - name: Build pinned one-folder launcher
+        env:
+          FISH_API_SOURCE_ROOT: ${{ github.workspace }}/api-contract
+        run: python packaging/native/build.py
+      - name: Run frozen launcher lifecycle smoke
+        run: |
+          bundle="$(find dist -maxdepth 1 -type d -name 'fish-detector-*' -print -quit)"
+          test -n "$bundle"
+          python packaging/native/smoke.py "$bundle"
+          {
+            printf 'Packaging source SHA: '; cat "$bundle/SOURCE_SHA"
+            printf '\nBase/API/launcher pins: '; cat "$bundle/BASE_SOURCE_SHA" "$bundle/API_SOURCE_SHA" "$bundle/LAUNCHER_SOURCE_SHA" | tr '\n' ' '; printf '\n'
+            printf 'Launcher runtime SHA: '; cat "$bundle/LAUNCHER_RUNTIME_SOURCE_SHA"
+            printf 'SHA256SUMS: %s/SHA256SUMS\n' "$bundle"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload validated one-folder bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: fish-detector-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.name }}
+          path: dist/fish-detector-*
+          if-no-files-found: error
+          retention-days: 30
+
+  docker-provider-contract-smoke:
+    name: Docker API and launcher smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout packaging source commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - name: Checkout fixed API contract
+        uses: actions/checkout@v4
+        with:
+          ref: 9c9d5697feb72cf91596628dd15b15e0988c8957
+          path: api-contract
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run direct API Compose provider contract smoke
         env:
           FISH_SMOKE_API_SOURCE: ${{ github.workspace }}/api-contract/server/server_api.py
           FISH_SMOKE_CONFIG_SOURCE: ${{ github.workspace }}/api-contract/server/config.example.json
-          FISH_SMOKE_API_SHA: 65bfc9cf79d6e85e91d16940523e560e2fdfd29d
+          FISH_SMOKE_API_SHA: 9c9d5697feb72cf91596628dd15b15e0988c8957
         run: python packaging/internal/docker_smoke.py
+      - name: Run root Compose launcher lifecycle smoke
+        env:
+          FISH_SMOKE_API_SOURCE: ${{ github.workspace }}/api-contract/server/server_api.py
+          FISH_SMOKE_CONFIG_SOURCE: ${{ github.workspace }}/api-contract/server/config.example.json
+          FISH_SMOKE_API_SHA: 9c9d5697feb72cf91596628dd15b15e0988c8957
+        run: python packaging/internal/docker_launcher_smoke.py

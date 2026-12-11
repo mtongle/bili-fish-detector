@@ -21,6 +21,7 @@ services:
       - "${FISH_PORT:-8790}:8790"
     environment:
       FISH_CONFIG: /app/config.json
+      FISH_EMB_PROVIDER: ${FISH_EMB_PROVIDER:-openai}
       FISH_API_BASE: ${FISH_API_BASE:-http://new-api:3000/v1}
       FISH_EMB_MODEL: ${FISH_EMB_MODEL:-embeddinggemma-2:latest}
       # 两个变量都支持「密钥原文」或「文件路径」两种写法

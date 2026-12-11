@@ -28,8 +28,8 @@ def compose(*args: str) -> None:
     )
 
 
-def get_health() -> dict:
-    with urllib.request.urlopen(BASE + "/health", timeout=5) as response:
+def get_health(path: str = "/health") -> dict:
+    with urllib.request.urlopen(BASE + path, timeout=8) as response:
         return json.load(response)
 
 
@@ -101,6 +101,10 @@ def main() -> int:
         if not isinstance(embedding, dict) or embedding.get("provider") != "ollama":
             raise AssertionError(
                 f"FISH_EMB_PROVIDER=ollama did not reach API /health: {embedding!r}")
+        deep_health = get_health("/health?deep=1")
+        probe = deep_health.get("embedding_probe")
+        if deep_health.get("status") != "ok" or not isinstance(probe, dict) or probe.get("ok") is not True:
+            raise AssertionError(f"live embedding readiness probe failed: {deep_health!r}")
         result = post_score()
         rows = result.get("results")
         if result.get("warnings") != [] or not isinstance(rows, list) or len(rows) != 1:
@@ -112,6 +116,7 @@ def main() -> int:
             raise AssertionError(f"invalid Docker score: {row!r}")
         print("INTERNAL DOCKER MOCK PASS: Ollama needs no key; openai rejects a missing key.")
         print("FISH_EMB_PROVIDER=ollama reached /health; /v1/score was verified.")
+        print("/health?deep=1 reached the synthetic embedding service successfully.")
         print("The embeddings are synthetic; this does not verify real Ollama, GPU, or model inference.")
         return 0
     finally:

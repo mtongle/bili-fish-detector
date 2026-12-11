@@ -1,6 +1,6 @@
-# fish-detector · HTTP 服务端（纯语义单模型）
+# fish-detector · HTTP 服务端（纯语义单模型，OpenAI-compatible embeddings）
 
-把 `scorer.py` 的同一套模型包成 HTTP 服务：嵌入仍走 new-api，服务端内调、
+把 `scorer.py` 的同一套模型包成 HTTP 服务：嵌入通过显式 provider 配置走 OpenAI-compatible endpoint，服务端内调、
 批 32、批间 200ms。模型是 `model/semantic_lgb.json`（gemma_bare 768 维 →
 LightGBM 31/300，纯 numpy 树推理），**单模型、无 `use_level` / `apply_veto`**。
 
@@ -51,9 +51,9 @@ LightGBM 31/300，纯 numpy 树推理），**单模型、无 `use_level` / `appl
 
 ### `GET /health`
 
-不鉴权（供容器 healthcheck）。返回模型加载状态、维度、树数量、嵌入配置、缓存条数。
+不鉴权（供容器 healthcheck）。返回模型加载状态、维度、树数量、嵌入配置、缓存条数。它表示 HTTP liveness 与模型 bundle 已加载，不证明 embedding provider 可用。
 
-`GET /health?deep=1` 额外真调一次嵌入（结果缓存 30s），失败时 `status` 变 `degraded`。
+`GET /health?deep=1` 会实际调用一次嵌入服务（探测结果缓存 30s），失败时 `status` 变 `degraded`；这是 live embedding readiness probe。
 
 ```json
 {
@@ -86,7 +86,7 @@ curl -s http://127.0.0.1:8790/v1/score \
 
 ## 部署
 
-> **部署入口状态**：本页后续的直接运行/旧 Compose 示例来自原始源码部署方式。跨平台用户部署统一走 [PACKAGING.md](../PACKAGING.md) 中的 launcher 包装。当前基线还没有统一 launcher，因此这些命令只可用于开发和内部 API 冒烟，不能视为已交付的一键包。
+> **部署入口状态**：本页后续的直接运行/旧 Compose 示例来自源码部署方式。跨平台用户部署统一走 [PACKAGING.md](../PACKAGING.md) 中的 launcher 包装。API 契约固定使用 `embedding_provider` 与 `FISH_EMB_PROVIDER`；打包分支的 launcher provenance pin 为 `cb30d4129966a03ecea24de6babb80998ac29b81`，runtime 行为来自 `0a8a378d181c6af59e1b7899130060ffc32cc799`。
 
 ### 开发态内部冒烟：本机直接跑
 
@@ -130,10 +130,11 @@ curl -s localhost:8790/v1/score -H "X-API-Key: <调用方-key>" \
 > 模型与 `embedded/fish_embedded/trees.py` 随镜像打进 `/app/`。不想用文件挂载时，
 > 直接 `FISH_EMB_KEY=xxx FISH_API_KEY=yyy docker compose ... up -d` 即可，`secrets/` 留空。
 
-### 旧服务端基线配置项（仅描述当前未修改的 server API）
+### API 配置项
 
 | 配置 | 环境变量 | 默认 |
 |---|---|---|
+| `embedding_provider` | `FISH_EMB_PROVIDER` | `openai` |
 | `api_base` | `FISH_API_BASE` | `http://new-api:3000/v1` |
 | `embedding_model` | `FISH_EMB_MODEL` | `embeddinggemma-2:latest` |
 | `embedding_batch_size` | — | 32 |
@@ -142,7 +143,7 @@ curl -s localhost:8790/v1/score -H "X-API-Key: <调用方-key>" \
 | `max_comments` | `FISH_MAX_COMMENTS` | 500 |
 | `host` / `port` | `FISH_HOST` / `FISH_PORT` | `0.0.0.0` / `8790` |
 | 服务密钥 | `FISH_API_KEY` | 必填，否则拒绝启动 |
-| 嵌入密钥 | `FISH_EMB_KEY` | 必填，否则拒绝启动 |
+| 嵌入密钥 | `FISH_EMB_KEY` | `openai` 必填；`ollama` 可省略 |
 
 模型路径相对**包根目录**（Docker 内即 `/app`）。
 
