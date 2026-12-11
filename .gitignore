@@ -19,5 +19,8 @@ embedded/dist/
 launcher/.venv/
 /api-contract/
 /.venv/
+/.venv
 build/
 dist/
+/docker-launcher-diagnostics.txt
+/docker-api-diagnostics.txt

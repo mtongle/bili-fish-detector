@@ -286,13 +286,14 @@ def smoke(bundle: Path) -> None:
         "FISH_EMBEDDED_ALLOW_DOWNLOAD", "FISH_EMBEDDED_OFFLINE", "FISH_EMBEDDED_MODEL_DIR",
     ):
         env.pop(name, None)
+    env.pop("FISH_API_SOURCE_ROOT", None)
     env.update({
         "FISH_DATA_DIR": str(data_dir),
         "FISH_API_BASE": f"http://127.0.0.1:{provider_port}/v1",
         "FISH_OLLAMA_BASE": f"http://127.0.0.1:{provider_port}",
         "FISH_EMB_MODEL": MODEL_TAG,
         "FISH_HOST": "127.0.0.1", "FISH_PORT": str(api_port),
-        "FISH_RESOURCE_ROOT": str(resources), "FISH_SERVER_SCRIPT": str(api_script),
+        "FISH_RESOURCE_ROOT": str(resources),
         "FISH_MODEL_PATH": str(resources / "model/semantic_lgb.json"),
     })
     data_dir.mkdir(parents=True)

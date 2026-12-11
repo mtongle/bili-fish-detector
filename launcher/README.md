@@ -1,5 +1,7 @@
 # fish-detector launcher
 
+In the unified packaging branch, `server/server_api.py`, `server/config.example.json`, and `server/tests/` are integrated from API `9c9d5697feb72cf91596628dd15b15e0988c8957`. Source launches with `PYTHONPATH=launcher python -m fish_launcher start` resolve this tree's API without `FISH_SERVER_SCRIPT` or an external checkout. Packaging builds use this same source tree; see `PACKAGING.md` and `SOURCE_MANIFEST.md`. The historical evidence below describes its original provenance workspace; its temporary API overrides are not required for a unified launch. The runtime package remains byte-identical to runtime pin `0a8a378d181c6af59e1b7899130060ffc32cc799`.
+
 This package owns the local process lifecycle around the existing server/server_api.py. It does not copy classifier or scoring logic. Development entry points are PYTHONPATH=launcher python -m fish_launcher ... and the console script fish-detector ... after installing launcher/.
 
 The launcher stores writable state under ~/.fish-detector on macOS/Linux, %LOCALAPPDATA%\\fish-detector on Windows, or FISH_DATA_DIR when set. It creates config.json, secrets/api_key, secrets/embedding_key, logs/server.log, logs/launcher.log, run/server.pid, run/embedder.pid, run/launcher.lock, and models/. API keys are generated with restrictive permissions and never printed.

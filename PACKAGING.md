@@ -2,13 +2,15 @@
 
 ## 当前交付状态
 
-本分支固定基线为 `3b99c1b5046663fc446b238fe7a69b8073d8c6db`，API 契约 pin 为 `9c9d5697feb72cf91596628dd15b15e0988c8957`，launcher provenance/evidence pin 为 `cb30d4129966a03ecea24de6babb80998ac29b81`。该 launcher provenance commit 是 runtime commit `0a8a378d181c6af59e1b7899130060ffc32cc799` 的直接子提交，只增加 README 和只读 evidence；runtime 行为与 `0a8a378` 相同。每个构建产物记录最终 packaging source SHA。CI 生成带 SHA-256 校验的短期 GitHub Actions artifact；不创建正式 release 或公开镜像。
+本统一分支从 packaging source `9c8ad090a84012c6beb9244626c7a7b3a1d428ef` 集成 API commit `9c9d5697feb72cf91596628dd15b15e0988c8957`；其源文件直接位于 `server/`，默认源码 launcher、native build 与 Docker 都读取同一份文件。API lineage 基线仍记录为 `3b99c1b5046663fc446b238fe7a69b8073d8c6db`，不代表该旧 API 是默认源码。launcher provenance/evidence pin 为 `cb30d4129966a03ecea24de6babb80998ac29b81`，其 runtime commit 是 `0a8a378d181c6af59e1b7899130060ffc32cc799`，runtime 行为保持不变。每个构建产物记录最终 packaging source SHA。CI 生成带 SHA-256 校验的短期 GitHub Actions artifact；不创建正式 release 或公开镜像。
 
 HTTP API 契约由 server/server_api.py 定义：GET /health、带 X-API-Key 的 POST /v1/score、原有字段、状态码和错误语义。API provider 选择字段是 embedding_provider，环境覆盖项是 FISH_EMB_PROVIDER。CI 内部 mock 只验证 API 和打包连通性，不验证真实 embedding 或真实模型推理。
 
 ## 快速开始
 
 原生入口运行 PyInstaller one-folder 包内冻结的 `fish-detector` launcher；开发/Docker 入口使用 `fish-detector start|stop|status|doctor`。安装目录可只读，配置与运行状态写入用户数据目录。
+
+源码 checkout 可执行 `PYTHONPATH=launcher python -m fish_launcher start`，显式配置 provider、endpoint 和密钥即可。launcher 的默认资源定位会找到本树 `server/server_api.py`，不需要 `FISH_SERVER_SCRIPT`、`FISH_API_SOURCE_ROOT` 或外部 API checkout。`python packaging/source_smoke.py` 用明确标注的 synthetic embedding endpoint 验证此默认路径，并将 path、health version/provider/model、score 与 PID 清理记录到 `build/source-smoke-evidence.json`。
 
 ### 原生包
 
@@ -68,28 +70,24 @@ PyInstaller 不是跨平台编译器，必须在目标操作系统/架构构建�
 
 ## 构建、校验与产物
 
-目标平台上构建时，先将固定 API commit 检出到独立目录（不能改动 API 源码），再运行：
+目标平台上从集成分支的干净 checkout 构建；API 源码已在同一 `server/` 目录中，不需要另行 checkout：
 
-    git clone --no-checkout https://github.com/mtongle/bili-fish-detector.git /tmp/fish-api-9c9d569
-    git -C /tmp/fish-api-9c9d569 checkout --detach 9c9d5697feb72cf91596628dd15b15e0988c8957
     python -m pip install -r packaging/requirements-native.txt
     python -m pip install .
-    FISH_API_SOURCE_ROOT=/tmp/fish-api-9c9d569 python packaging/native/build.py
+    python packaging/native/build.py
     python packaging/native/smoke.py dist/fish-detector-<packaging-sha>-<platform>-<arch>
 
-构建脚本核对 API checkout SHA 与 `packaging/api-source.sha` 及固定 API 文件 SHA-256，并要求干净 worktree。launcher 固定 vendored 于 `launcher/`，运行时树 hash 还会与 `packaging/launcher-runtime-tree.sha256` 比较。所有平台使用同一 packaging source SHA；产物名为 `fish-detector-<source-sha>-<platform>-<arch>`，包内包含完整 source manifest、API/base/launcher/runtime/evidence pin 和 `SHA256SUMS`，并生成带 `.sha256` 的 zip/tar.gz 归档。GitHub Actions artifact 名也包含 source SHA，artifact/checksum 位于该 PR commit 对应的 Packaging workflow run；不创建正式 release 或公开镜像。
+构建脚本核对集成 API commit pin `packaging/api-source.sha`、`server/server_api.py` 与 `server/config.example.json` 的 SHA-256 和 launcher runtime tree attestation，并要求干净 worktree。默认构建直接使用本树 API，不从 `FISH_API_SOURCE_ROOT` 读取外部源码。launcher 固定 vendored 于 `launcher/`，运行时树 hash 还会与 `packaging/launcher-runtime-tree.sha256` 比较。所有平台使用同一 packaging source SHA；产物名为 `fish-detector-<source-sha>-<platform>-<arch>`，包内包含完整 source manifest、API/base/launcher/runtime/evidence pin 和 LF 格式 `SHA256SUMS`，并生成 LF 格式 `.sha256` 的 zip/tar.gz 归档。Windows runner 与 Linux runner 均解包并校验 Windows 归档；不需要依赖 CRLF 兼容选项。GitHub Actions artifact 名也包含 source SHA，artifact/checksum 位于该 PR commit 对应的 Packaging workflow run；不创建正式 release 或公开镜像。
 
-冻结 launcher smoke 使用合成 embedding endpoint，只验证打包、资源定位、provider 适配、API 鉴权与生命周期；不会验证真实大模型推理。Docker CI 另外运行固定 API 的直接 Docker smoke 和 root Compose launcher smoke。本机若无 Docker，不能把 CI 结果称为本机 Docker 验证。
+冻结 launcher smoke 使用合成 embedding endpoint，只验证打包、资源定位、provider 适配、API 鉴权与生命周期；不会验证真实大模型推理。打包测试清除 `FISH_SERVER_SCRIPT` 和 `FISH_API_SOURCE_ROOT` 后启动，并检查包内 API 来源。Docker CI 直接使用 unified checkout 的 `server/server_api.py` 与 `server/config.example.json`，不 checkout 外部 API、不 bind mount API 源；它运行直接 API smoke 和 root Compose launcher smoke。本机若无 Docker，不能把 CI 结果称为本机 Docker 验证。
 
-Docker smoke 需要 Docker Engine 与 Compose。复现时从同一固定 API checkout 设置以下变量，再执行两个脚本：
+Docker smoke 需要 Docker Engine 与 Compose。从 unified checkout 根目录执行两个脚本；默认读取本树 API/config。只在需要显式锁定 API source pin 时设置 `FISH_SMOKE_API_SHA`：
 
-    export FISH_SMOKE_API_SOURCE=/tmp/fish-api-9c9d569/server/server_api.py
-    export FISH_SMOKE_CONFIG_SOURCE=/tmp/fish-api-9c9d569/server/config.example.json
     export FISH_SMOKE_API_SHA=9c9d5697feb72cf91596628dd15b15e0988c8957
     python packaging/internal/docker_smoke.py
     python packaging/internal/docker_launcher_smoke.py
 
-根 Dockerfile 构建时由 `packaging/prepare_api.py` 从固定 API SHA 下载两份 API 源文件，并校验 `server/server_api.py` 与 `config.example.json` 的 SHA-256；需要访问 GitHub raw API 源。它不改工作区的 API 源，也不下载模型。launcher smoke 验证镜像内 API/config 摘要和 `/app/SOURCE_MANIFEST.json`，没有 API bind mount。Docker 中使用随镜像 Python 运行时安装的同一 `fish-detector` console script；PyInstaller 冻结入口用于原生包。Docker 日志/inspect/脱敏 config 诊断在失败路径也保存为 CI artifact。
+根 Dockerfile 构建时由 `packaging/prepare_api.py` 校验本树 API pin、两个 API 文件 SHA-256 和 launcher runtime tree hash，并生成 `/app/SOURCE_MANIFEST.json`；它不下载 API 源或模型权重。launcher smoke 核对 manifest 中 packaging SHA 与 API/config 摘要、确认容器没有设置 `FISH_SERVER_SCRIPT`/`FISH_API_SOURCE_ROOT`，并验证 API 子进程由统一 launcher 启动。Docker 中使用随镜像 Python 运行时安装的同一 `fish-detector` console script；PyInstaller 冻结入口用于原生包。Docker 日志/inspect/脱敏 config 诊断（含 direct API 和 root Compose 测试）在失败路径也保存为 CI artifact。
 
 ## 签名、许可与已知限制
 

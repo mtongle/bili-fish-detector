@@ -7,7 +7,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     FISH_DATA_DIR=/data \
     FISH_CONFIG=/data/config.json \
     FISH_RESOURCE_ROOT=/app \
-    FISH_SERVER_SCRIPT=/app/server/server_api.py \
     FISH_EMBEDDED_MODEL_DIR=/models/embeddinggemma-2 \
     FISH_EMBEDDING_PROVIDER=openai \
     FISH_EMB_PROVIDER=openai
@@ -21,6 +20,8 @@ RUN if [ ! -f /app/pyproject.toml ] || [ ! -f /app/launcher/fish_launcher/__main
       echo "BLOCKED-ON-LAUNCHER: packaged fish_launcher and root pyproject.toml are required" >&2; \
       exit 1; \
     fi \
+ && test -f /app/server/server_api.py \
+ && test -f /app/server/config.example.json \
  && python packaging/prepare_api.py --destination /app \
  && python -m pip install --upgrade pip \
  && python -m pip install -r packaging/requirements-runtime.txt \

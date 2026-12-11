@@ -5,7 +5,7 @@ import sys
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent.parent
-API_ROOT = Path(os.environ.get("FISH_API_SOURCE_ROOT", ROOT)).resolve()
+API_ROOT = ROOT
 bundle_name = os.environ.get("FISH_PACKAGE_NAME", "fish-detector")
 sys.path.insert(0, str(ROOT / "launcher"))
 sys.path.insert(0, str(ROOT / "embedded"))

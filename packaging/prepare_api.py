@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Materialize exact pinned API sources into an image, without modifying repository API code."""
+"""Verify the integrated API and record its pinned provenance in an image or bundle."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import argparse
 import hashlib
 import json
 import os
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,38 +20,50 @@ FILES = {
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--destination", type=Path, required=True)
-    parser.add_argument("--source-root", type=Path, help="Use a local fixed API checkout instead of the network")
+    parser.add_argument("--source-root", type=Path, default=ROOT, help="Integrated source tree (defaults to this checkout)")
     args = parser.parse_args()
     actual_pin = (ROOT / "packaging/api-source.sha").read_text(encoding="ascii").strip()
     if actual_pin != API_SHA:
         raise ValueError(f"API pin differs from reviewed file digests: {actual_pin}")
     verified = {}
     for relative, expected in FILES.items():
-        if args.source_root:
-            raw = (args.source_root / relative).read_bytes()
-        else:
-            url = f"https://raw.githubusercontent.com/mtongle/bili-fish-detector/{API_SHA}/{relative}"
-            with urllib.request.urlopen(url, timeout=60) as response:
-                raw = response.read()
+        raw = (args.source_root / relative).read_bytes()
         raw = raw.replace(b"\r\n", b"\n")
         digest = hashlib.sha256(raw).hexdigest()
         if digest != expected:
             raise ValueError(f"Pinned API checksum mismatch for {relative}: {digest}")
         target = args.destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(raw)
+        if target.resolve() != (args.source_root / relative).resolve():
+            target.write_bytes(raw)
         verified[relative] = digest
     pins = {
         name: (ROOT / f"packaging/{name}-source.sha").read_text(encoding="ascii").strip()
         for name in ("base", "api", "launcher", "launcher-runtime", "launcher-evidence")
     }
     pins["packaging"] = os.environ.get("FISH_SOURCE_SHA", "unrecorded-local-build")
+    expected_tree = (ROOT / "packaging/launcher-runtime-tree.sha256").read_text(encoding="ascii").strip()
+    tree = hashlib.sha256()
+    runtime = ROOT / "launcher/fish_launcher"
+    for path in sorted(item for item in runtime.rglob("*")
+                       if item.is_file() and item.suffix not in {".pyc", ".pyo"}
+                       and "__pycache__" not in item.parts):
+        tree.update(path.relative_to(runtime).as_posix().encode("utf-8"))
+        tree.update(b"\0")
+        raw = path.read_bytes()
+        if path.suffix in {".py", ".md", ".toml", ".json"}:
+            raw = raw.replace(b"\r\n", b"\n")
+        tree.update(raw)
+    if tree.hexdigest() != expected_tree:
+        raise ValueError(f"Launcher runtime tree mismatch: {tree.hexdigest()} != {expected_tree}")
     manifest = {"sources": pins, "api_files_sha256": verified,
+                "api_source": "integrated packaging tree/server",
+                "launcher_runtime_tree_sha256": expected_tree,
                 "model_weights_included": False,
                 "launcher_runtime_behavior": "unchanged from 0a8a378d181c6af59e1b7899130060ffc32cc799"}
     (args.destination / "SOURCE_MANIFEST.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"Materialized API {API_SHA} with verified SHA-256 digests; no model download.")
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    print(f"Verified integrated API {API_SHA} and launcher runtime tree; no API/model download.")
     return 0
 
 

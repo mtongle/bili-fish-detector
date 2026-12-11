@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "packaging/internal/docker-launcher-compose.yml"
 PROJECT = f"fish-launcher-smoke-{os.getpid()}"
 EXPECTED_API_SHA = "9c9d5697feb72cf91596628dd15b15e0988c8957"
-API_SOURCE = Path(os.environ.get("FISH_SMOKE_API_SOURCE", "")).expanduser()
-CONFIG_SOURCE = Path(os.environ.get("FISH_SMOKE_CONFIG_SOURCE", "")).expanduser()
+API_SOURCE = Path(os.environ.get("FISH_SMOKE_API_SOURCE", str(ROOT / "server/server_api.py"))).expanduser().resolve()
+CONFIG_SOURCE = Path(os.environ.get("FISH_SMOKE_CONFIG_SOURCE", str(ROOT / "server/config.example.json"))).expanduser().resolve()
 BASE = ""
 COMPOSE_ENV = os.environ.copy()
 DIAGNOSTICS = ROOT / "docker-launcher-diagnostics.txt"
@@ -46,25 +46,26 @@ def run_compose(*args: str, check: bool = True) -> subprocess.CompletedProcess[s
 def verify_api_source() -> None:
     if not API_SOURCE.is_file() or not CONFIG_SOURCE.is_file():
         raise FileNotFoundError(
-            "FISH_SMOKE_API_SOURCE and FISH_SMOKE_CONFIG_SOURCE must point into the pinned API checkout"
+            "integrated server/server_api.py and server/config.example.json are required"
         )
     api_root = API_SOURCE.resolve().parents[1]
     if CONFIG_SOURCE.resolve().parents[1] != api_root:
         raise ValueError("Docker launcher smoke API/config files must come from the same checkout")
-    result = subprocess.run(
-        ["git", "-C", str(api_root), "rev-parse", "HEAD"],
-        check=True, capture_output=True, text=True,
-    )
-    actual = result.stdout.strip()
-    supplied = os.environ.get("FISH_SMOKE_API_SHA", "")
-    if actual != EXPECTED_API_SHA or supplied != EXPECTED_API_SHA:
+    actual = hashlib.sha256(API_SOURCE.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    config_digest = hashlib.sha256(CONFIG_SOURCE.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    expected_api_digest = "20a378e05a2179df5ab83a0d656af1f02960b1ee01dd29d0a3f7277ba1103d62"
+    expected_config_digest = "91da73b4951e8e5545460adece85881fec75eadd258cfdddf99bd56ab1c28488"
+    supplied = os.environ.get("FISH_SMOKE_API_SHA", EXPECTED_API_SHA)
+    if actual != expected_api_digest or config_digest != expected_config_digest or supplied != EXPECTED_API_SHA:
         raise AssertionError(
-            f"Docker launcher smoke requires API {EXPECTED_API_SHA}; checkout={actual}, env={supplied}"
+            f"Docker launcher smoke requires API {EXPECTED_API_SHA} file digests; api={actual}, config={config_digest}, env={supplied}"
         )
     config = json.loads(CONFIG_SOURCE.read_text(encoding="utf-8"))
     if config.get("embedding_provider") != "openai":
         raise AssertionError("pinned API config must default to openai before Compose env override")
-    print(f"Docker launcher API/config source: {actual} (same checkout)")
+    packaging_sha = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+                                   check=True, capture_output=True, text=True).stdout.strip()
+    print(f"Docker launcher API/config source: API pin {EXPECTED_API_SHA}, packaging {packaging_sha} (integrated tree)")
 
 
 def get_json(path: str) -> tuple[int, dict]:
@@ -173,10 +174,17 @@ def run() -> None:
     if not isinstance(embedding, dict) or embedding.get("provider") != "ollama":
         raise AssertionError(f"FISH_EMBEDDING_PROVIDER=ollama did not reach API through launcher: {embedding!r}")
     print("Docker default entrypoint /health=200, API provider=ollama: PASS")
+    if health.get("version") != "2.0.0" or embedding.get("model") != "embeddinggemma-2:latest":
+        raise AssertionError(f"Docker health version/model differs from integrated API: {health!r}")
+    resolved = service_exec("python", "-c",
+        "import os; from fish_launcher.entry import server_script; assert not os.environ.get('FISH_SERVER_SCRIPT'); assert not os.environ.get('FISH_API_SOURCE_ROOT'); p=server_script(); assert str(p)=='/app/server/server_api.py', p; print(p)")
+    print(f"Docker default server path {resolved.stdout.strip()}; no FISH_SERVER_SCRIPT/FISH_API_SOURCE_ROOT: PASS")
     manifest_result = service_exec("cat", "/app/SOURCE_MANIFEST.json")
     manifest = json.loads(manifest_result.stdout)
     if manifest["sources"].get("packaging") != packaging_sha or manifest["sources"].get("api") != EXPECTED_API_SHA:
         raise AssertionError(f"Docker source provenance mismatch: {manifest!r}")
+    if manifest.get("launcher_runtime_tree_sha256") != "bdba94aabef17c84cc3d633f2550a5d7d71714cb7a9161256319ff7626482a0a":
+        raise AssertionError("Docker launcher runtime tree attestation differs from reviewed runtime")
     for path in (API_SOURCE, CONFIG_SOURCE):
         relative = "server/" + path.name
         expected_digest = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()

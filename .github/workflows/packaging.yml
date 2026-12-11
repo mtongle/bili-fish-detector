@@ -5,12 +5,42 @@ on:
   push:
     branches:
       - mtongle/fish-packaging
+      - mtongle/fish-unified
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  source-contract-smoke:
+    name: Integrated API and default source launcher
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install source test dependencies in ignored workspace venv
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r packaging/requirements-api.txt
+      - name: Run reviewed API and launcher unit suites
+        run: |
+          PYTHONPATH=launcher .venv/bin/python -m unittest discover -s server/tests -v
+          PYTHONPATH=launcher .venv/bin/python -m unittest discover -s launcher/tests -v
+      - name: Run source launcher without API or resource overrides
+        run: .venv/bin/python packaging/source_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-launcher-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          path: build/source-smoke-evidence.json
+          if-no-files-found: ignore
+          retention-days: 30
+
   native-launcher-smoke:
     name: Frozen launcher smoke (${{ matrix.name }})
     strategy:
@@ -35,12 +65,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 1
-      - name: Checkout fixed API contract
-        uses: actions/checkout@v4
-        with:
-          ref: 9c9d5697feb72cf91596628dd15b15e0988c8957
-          path: api-contract
-          fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -56,15 +80,16 @@ jobs:
           if "CPUExecutionProvider" not in providers:
               raise SystemExit("CPUExecutionProvider is unavailable")
           PY
-      - name: Build pinned one-folder launcher
-        env:
-          FISH_API_SOURCE_ROOT: ${{ github.workspace }}/api-contract
+      - name: Build pinned one-folder launcher from integrated source
         run: python packaging/native/build.py
       - name: Run frozen launcher lifecycle smoke
         run: |
           bundle="$(find dist -maxdepth 1 -type d -name 'fish-detector-*' -print -quit)"
           test -n "$bundle"
           python packaging/native/smoke.py "$bundle"
+          archive="$(find dist -maxdepth 1 -type f \( -name 'fish-detector-*.zip' -o -name 'fish-detector-*.tar.gz' \) -print -quit)"
+          test -n "$archive"
+          python packaging/native/verify_archive.py "$archive" --source-sha "${{ github.event.pull_request.head.sha || github.sha }}"
           {
             printf 'Packaging source SHA: '; cat "$bundle/SOURCE_SHA"
             printf '\nBase/API/launcher pins: '; cat "$bundle/BASE_SOURCE_SHA" "$bundle/API_SOURCE_SHA" "$bundle/LAUNCHER_SOURCE_SHA" | tr '\n' ' '; printf '\n'
@@ -92,32 +117,40 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 1
-      - name: Checkout fixed API contract
-        uses: actions/checkout@v4
-        with:
-          ref: 9c9d5697feb72cf91596628dd15b15e0988c8957
-          path: api-contract
-          fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run direct API Compose provider contract smoke
-        env:
-          FISH_SMOKE_API_SOURCE: ${{ github.workspace }}/api-contract/server/server_api.py
-          FISH_SMOKE_CONFIG_SOURCE: ${{ github.workspace }}/api-contract/server/config.example.json
-          FISH_SMOKE_API_SHA: 9c9d5697feb72cf91596628dd15b15e0988c8957
+      - name: Run direct API Compose provider contract smoke from integrated source
         run: python packaging/internal/docker_smoke.py
-      - name: Run root Compose launcher lifecycle smoke
-        env:
-          FISH_SMOKE_API_SOURCE: ${{ github.workspace }}/api-contract/server/server_api.py
-          FISH_SMOKE_CONFIG_SOURCE: ${{ github.workspace }}/api-contract/server/config.example.json
-          FISH_SMOKE_API_SHA: 9c9d5697feb72cf91596628dd15b15e0988c8957
+      - name: Run root Compose launcher lifecycle smoke from integrated source
         run: python packaging/internal/docker_launcher_smoke.py
       - name: Upload Docker launcher diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: docker-launcher-diagnostics-${{ github.event.pull_request.head.sha || github.sha }}
-          path: docker-launcher-diagnostics.txt
+          path: |
+            docker-launcher-diagnostics.txt
+            docker-api-diagnostics.txt
           if-no-files-found: ignore
           retention-days: 30
+
+  windows-checksum-cross-platform:
+    name: Verify Windows archive checksums on Linux
+    needs: native-launcher-smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout unified packaging source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: fish-detector-${{ github.event.pull_request.head.sha || github.sha }}-windows-x64
+          path: windows-artifact
+      - name: Verify outer and inner Windows checksums cross-platform
+        run: |
+          archive="$(find windows-artifact -maxdepth 1 -type f -name 'fish-detector-*.zip' -print -quit)"
+          test -n "$archive"
+          python packaging/native/verify_archive.py "$archive" --source-sha "${{ github.event.pull_request.head.sha || github.sha }}"

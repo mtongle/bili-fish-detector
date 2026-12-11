@@ -99,18 +99,10 @@ def source_pins() -> tuple[str, str, str, str, str, str]:
             raw = path.read_bytes()
             print(f"{path.name} bytes={len(raw)} sha256={hashlib.sha256(raw).hexdigest()}", file=sys.stderr)
         raise RuntimeError("vendored launcher runtime code differs from the reviewed runtime tree")
-    api_root_text = os.environ.get("FISH_API_SOURCE_ROOT")
-    if not api_root_text:
-        raise RuntimeError("FISH_API_SOURCE_ROOT must point to the pinned API checkout")
-    api_root = Path(api_root_text).expanduser().resolve()
+    # The reviewed API is part of the same committed packaging source tree.
+    api_root = ROOT
     if not (api_root / "server/server_api.py").is_file():
         raise RuntimeError(f"pinned API checkout is missing server/server_api.py: {api_root}")
-    actual_api_sha = subprocess.run(
-        ["git", "-C", str(api_root), "rev-parse", "HEAD"], check=True,
-        capture_output=True, text=True,
-    ).stdout.strip()
-    if actual_api_sha != api_sha:
-        raise RuntimeError(f"API checkout SHA {actual_api_sha} != pinned {api_sha}")
     expected_api_files = {
         "server/server_api.py": "20a378e05a2179df5ab83a0d656af1f02960b1ee01dd29d0a3f7277ba1103d62",
         "server/config.example.json": "91da73b4951e8e5545460adece85881fec75eadd258cfdddf99bd56ab1c28488",
@@ -118,7 +110,7 @@ def source_pins() -> tuple[str, str, str, str, str, str]:
     for relative, expected in expected_api_files.items():
         raw = (api_root / relative).read_bytes().replace(b"\r\n", b"\n")
         if hashlib.sha256(raw).hexdigest() != expected:
-            raise RuntimeError(f"pinned API source file was modified: {relative}")
+            raise RuntimeError(f"integrated API source file differs from pin {api_sha}: {relative}")
     return base_sha, launcher_sha, launcher_runtime_sha, launcher_evidence_sha, api_sha, expected_runtime_tree
 
 
@@ -131,7 +123,7 @@ def write_checksums(bundle: Path) -> Path:
                 hasher.update(chunk)
         rows.append(f"{hasher.hexdigest()}  {path.relative_to(bundle).as_posix()}")
     manifest = bundle / "SHA256SUMS"
-    manifest.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    manifest.write_text("\n".join(rows) + "\n", encoding="utf-8", newline="\n")
     return manifest
 
 
@@ -199,6 +191,7 @@ def main() -> int:
             f"Packaging source SHA: {sha}",
             f"Base source SHA: {base_sha}",
             f"API source SHA: {api_sha}",
+            "API source location: integrated packaging tree/server (verified against API file SHA-256 pins)",
             f"Launcher provenance SHA: {launcher_sha}",
             f"Launcher runtime SHA (unchanged in provenance commit): {launcher_runtime_sha}",
             f"Launcher evidence SHA: {launcher_evidence_sha}",
@@ -206,7 +199,7 @@ def main() -> int:
             "Launcher provenance commit adds documentation/evidence only; runtime behavior is unchanged from the runtime SHA.",
             "Embedded ONNX model weights are not included.",
             "",
-        )), encoding="utf-8")
+        )), encoding="utf-8", newline="\n")
     if os_tag != "windows":
         for wrapper in bundle.glob("*.sh"):
             wrapper.chmod(wrapper.stat().st_mode | 0o111)
@@ -221,7 +214,7 @@ def main() -> int:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             archive_hash.update(chunk)
     archive.with_name(archive.name + ".sha256").write_text(
-        f"{archive_hash.hexdigest()}  {archive.name}\n", encoding="ascii")
+        f"{archive_hash.hexdigest()}  {archive.name}\n", encoding="ascii", newline="\n")
     print(f"ARCHIVE: {archive}; checksum: {archive.name}.sha256")
     return 0
 

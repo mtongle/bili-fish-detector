@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import subprocess
 import time
@@ -16,8 +17,10 @@ COMPOSE = ROOT / "packaging" / "internal" / "docker-compose.yml"
 PROJECT = f"fish-internal-smoke-{os.getpid()}"
 BASE = "http://127.0.0.1:18790"
 API_KEY = "internal-docker-api-key"
-API_SOURCE = Path(os.environ.get("FISH_SMOKE_API_SOURCE", ""))
-CONFIG_SOURCE = Path(os.environ.get("FISH_SMOKE_CONFIG_SOURCE", ""))
+DIAGNOSTICS = ROOT / "docker-api-diagnostics.txt"
+EXPECTED_API_SHA = "9c9d5697feb72cf91596628dd15b15e0988c8957"
+API_SOURCE = Path(os.environ.get("FISH_SMOKE_API_SOURCE", str(ROOT / "server/server_api.py"))).resolve()
+CONFIG_SOURCE = Path(os.environ.get("FISH_SMOKE_CONFIG_SOURCE", str(ROOT / "server/config.example.json"))).resolve()
 
 
 def compose(*args: str) -> None:
@@ -31,6 +34,19 @@ def compose(*args: str) -> None:
 def get_health(path: str = "/health") -> dict:
     with urllib.request.urlopen(BASE + path, timeout=8) as response:
         return json.load(response)
+
+
+def collect_diagnostics(outcome: str) -> None:
+    rows = [f"Outcome: {outcome}", f"API source: {API_SOURCE}",
+            f"Config source: {CONFIG_SOURCE}", f"API pin: {EXPECTED_API_SHA}"]
+    for args in (("ps", "--all"), ("logs", "--no-color")):
+        result = subprocess.run(
+            ["docker", "compose", "--project-name", PROJECT, "-f", str(COMPOSE), *args],
+            cwd=ROOT, text=True, capture_output=True, check=False,
+        )
+        rows.extend(["docker compose " + " ".join(args), result.stdout, result.stderr])
+    DIAGNOSTICS.write_text("\n".join(rows) + "\n", encoding="utf-8", newline="\n")
+    print(DIAGNOSTICS.read_text(encoding="utf-8"), flush=True)
 
 
 def post_score() -> dict:
@@ -68,21 +84,25 @@ def main() -> int:
                        ("FISH_SMOKE_CONFIG_SOURCE", CONFIG_SOURCE)):
         if not path.is_file():
             raise FileNotFoundError(
-                f"{name} must point to the current API provider-contract checkout from PR #1")
+                f"{name} must point to the integrated API source in this packaging tree")
     api_root = API_SOURCE.resolve().parents[1]
     if CONFIG_SOURCE.resolve().parents[1] != api_root:
-        raise ValueError("API and config smoke sources must come from the same PR #1 checkout")
+        raise ValueError("API and config smoke sources must come from the same integrated checkout")
     pinned_config = json.loads(CONFIG_SOURCE.read_text(encoding="utf-8"))
     if pinned_config.get("embedding_provider") != "openai":
-        raise AssertionError("PR #1 config.example.json must pin openai for the env override test")
-    api_sha = subprocess.run(
-        ["git", "-C", str(api_root), "rev-parse", "HEAD"],
+        raise AssertionError("integrated config.example.json must pin openai for the env override test")
+    api_digest = hashlib.sha256(API_SOURCE.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    expected_digest = "20a378e05a2179df5ab83a0d656af1f02960b1ee01dd29d0a3f7277ba1103d62"
+    config_digest = hashlib.sha256(CONFIG_SOURCE.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    expected_config_digest = "91da73b4951e8e5545460adece85881fec75eadd258cfdddf99bd56ab1c28488"
+    expected_api_sha = os.environ.get("FISH_SMOKE_API_SHA", EXPECTED_API_SHA)
+    if api_digest != expected_digest or config_digest != expected_config_digest or expected_api_sha != EXPECTED_API_SHA:
+        raise AssertionError(f"integrated API source digest mismatch: api={api_digest}, config={config_digest}")
+    packaging_sha = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
         check=True, capture_output=True, text=True,
     ).stdout.strip()
-    expected_api_sha = os.environ.get("FISH_SMOKE_API_SHA")
-    if expected_api_sha and api_sha != expected_api_sha:
-        raise AssertionError(f"provider API source SHA {api_sha} != pinned {expected_api_sha}")
-    print(f"Provider API contract source SHA: {api_sha}")
+    print(f"Integrated API source commit pin: {EXPECTED_API_SHA}; packaging SHA: {packaging_sha}")
     print("Pinned config says openai; Compose explicitly overrides it to ollama.")
     try:
         compose("up", "--build", "--detach")
@@ -118,7 +138,14 @@ def main() -> int:
         print("FISH_EMB_PROVIDER=ollama reached /health; /v1/score was verified.")
         print("/health?deep=1 reached the synthetic embedding service successfully.")
         print("The embeddings are synthetic; this does not verify real Ollama, GPU, or model inference.")
+        collect_diagnostics("PASS; synthetic embedding provider")
         return 0
+    except Exception as exc:
+        try:
+            collect_diagnostics(f"FAIL: {type(exc).__name__}: {exc}")
+        except Exception as diagnostics_error:
+            print(f"Could not collect Docker API diagnostics: {diagnostics_error}", flush=True)
+        raise
     finally:
         compose("down", "--volumes", "--remove-orphans", "--rmi", "local")
 
