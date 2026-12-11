@@ -155,7 +155,7 @@ def run() -> None:
         if status.get(field) is not True:
             raise AssertionError(f"Docker launcher status {field} is not true: {status!r}")
     print("Docker fish-detector status --json process/api/embedding ready: PASS")
-    processes = service_exec("sh", "-c", "ps -eo pid,args")
+    processes = service_exec("python", "-c", "import pathlib; rows=[]; [rows.append(f'{p.name}:'+p.joinpath('cmdline').read_bytes().replace(bytes([0]),b' ').decode(errors='replace')) for p in pathlib.Path('/proc').iterdir() if p.name.isdigit() and p.joinpath('cmdline').exists()]; print('\\n'.join(rows))")
     if processes.returncode != 0 or ("fish_launcher" not in processes.stdout and "fish-detector" not in processes.stdout):
         raise AssertionError(f"Docker process table does not show the launcher entrypoint: {processes.stdout} {processes.stderr}")
     print("Docker process table confirms fish-detector launcher owns the API child: PASS")
