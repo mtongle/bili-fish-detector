@@ -13,6 +13,8 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
+      args:
+        FISH_SOURCE_SHA: ${FISH_SOURCE_SHA:-ci-smoke}
     image: fish-detector-launcher-smoke:local
     restart: "no"
     ports:
@@ -32,14 +34,6 @@ services:
       FISH_EMB_MODEL: embeddinggemma-2:latest
       FISH_EMB_KEY: ""
     volumes:
-      - type: bind
-        source: ${FISH_SMOKE_API_SOURCE}
-        target: /app/server/server_api.py
-        read_only: true
-      - type: bind
-        source: ${FISH_SMOKE_CONFIG_SOURCE}
-        target: /app/server/config.example.json
-        read_only: true
       - fish-data:/data
       - fish-models:/models
     user: "10001:10001"

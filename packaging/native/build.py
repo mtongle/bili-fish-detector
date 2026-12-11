@@ -58,7 +58,7 @@ def tree_digest(directory: Path) -> str:
         digest.update(path.relative_to(directory).as_posix().encode("utf-8"))
         digest.update(b"\0")
         raw = path.read_bytes()
-        if path.suffix in {".py", ".json", ".md", ".txt"}:
+        if path.suffix in {".py", ".md", ".toml", ".json"}:
             raw = raw.replace(b"\r\n", b"\n")
         digest.update(raw)
     return digest.hexdigest()
@@ -85,7 +85,19 @@ def source_pins() -> tuple[str, str, str, str, str, str]:
     if launcher_sha != launcher_evidence_sha:
         raise RuntimeError("launcher pin and evidence pin do not match")
     expected_runtime_tree = LAUNCHER_RUNTIME_TREE_FILE.read_text(encoding="ascii").strip()
-    if tree_digest(ROOT / "launcher" / "fish_launcher") != expected_runtime_tree:
+    runtime_root = ROOT / "launcher" / "fish_launcher"
+    actual_tree = tree_digest(runtime_root)
+    print(f"Launcher runtime normalized SHA-256: {actual_tree}; expected: {expected_runtime_tree}", flush=True)
+    if actual_tree != expected_runtime_tree:
+        print(f"Checkout: {ROOT}; platform: {platform.platform()}", file=sys.stderr)
+        attrs = ROOT / ".gitattributes"
+        print(attrs.read_text(encoding="utf-8") if attrs.exists() else "No .gitattributes", file=sys.stderr)
+        autocrlf = subprocess.run(["git", "config", "--get", "core.autocrlf"], cwd=ROOT,
+                                 capture_output=True, text=True, check=False)
+        print(f"core.autocrlf={autocrlf.stdout.strip()}", file=sys.stderr)
+        for path in sorted(runtime_root.glob("*.py")):
+            raw = path.read_bytes()
+            print(f"{path.name} bytes={len(raw)} sha256={hashlib.sha256(raw).hexdigest()}", file=sys.stderr)
         raise RuntimeError("vendored launcher runtime code differs from the reviewed runtime tree")
     api_root_text = os.environ.get("FISH_API_SOURCE_ROOT")
     if not api_root_text:
@@ -99,6 +111,14 @@ def source_pins() -> tuple[str, str, str, str, str, str]:
     ).stdout.strip()
     if actual_api_sha != api_sha:
         raise RuntimeError(f"API checkout SHA {actual_api_sha} != pinned {api_sha}")
+    expected_api_files = {
+        "server/server_api.py": "20a378e05a2179df5ab83a0d656af1f02960b1ee01dd29d0a3f7277ba1103d62",
+        "server/config.example.json": "91da73b4951e8e5545460adece85881fec75eadd258cfdddf99bd56ab1c28488",
+    }
+    for relative, expected in expected_api_files.items():
+        raw = (api_root / relative).read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha256(raw).hexdigest() != expected:
+            raise RuntimeError(f"pinned API source file was modified: {relative}")
     return base_sha, launcher_sha, launcher_runtime_sha, launcher_evidence_sha, api_sha, expected_runtime_tree
 
 
@@ -194,6 +214,15 @@ def main() -> int:
             wrapper.chmod(wrapper.stat().st_mode | 0o111)
     print(f"SHA256SUMS: {write_checksums(bundle)}")
     print(f"SOURCE_MANIFEST: {bundle / 'SOURCE_MANIFEST.md'}")
+    archive_format = "zip" if os_tag == "windows" else "gztar"
+    archive = Path(shutil.make_archive(str(bundle), archive_format, root_dir=bundle.parent, base_dir=bundle.name))
+    archive_hash = hashlib.sha256()
+    with archive.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            archive_hash.update(chunk)
+    archive.with_name(archive.name + ".sha256").write_text(
+        f"{archive_hash.hexdigest()}  {archive.name}\n", encoding="ascii")
+    print(f"ARCHIVE: {archive}; checksum: {archive.name}.sha256")
     return 0
 
 

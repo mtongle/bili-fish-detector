@@ -73,11 +73,11 @@ PyInstaller 不是跨平台编译器，必须在目标操作系统/架构构建�
     FISH_API_SOURCE_ROOT=/tmp/fish-api-9c9d569 python packaging/native/build.py
     python packaging/native/smoke.py dist/fish-detector-<packaging-sha>-<platform>-<arch>
 
-构建脚本核对 API checkout SHA 与 `packaging/api-source.sha`，并要求干净 worktree。launcher 固定 vendored 于 `launcher/`，运行时树 hash 还会与 `packaging/launcher-runtime-tree.sha256` 比较。所有平台使用同一 packaging source SHA；产物名为 `fish-detector-<source-sha>-<platform>-<arch>`，包内包含完整 source manifest、API/base/launcher/runtime/evidence pin 和 `SHA256SUMS`。GitHub Actions artifact 名也包含 source SHA，artifact/checksum 位于该 PR commit 对应的 Packaging workflow run；不创建正式 release 或公开镜像。
+构建脚本核对 API checkout SHA 与 `packaging/api-source.sha` 及固定 API 文件 SHA-256，并要求干净 worktree。launcher 固定 vendored 于 `launcher/`，运行时树 hash 还会与 `packaging/launcher-runtime-tree.sha256` 比较。所有平台使用同一 packaging source SHA；产物名为 `fish-detector-<source-sha>-<platform>-<arch>`，包内包含完整 source manifest、API/base/launcher/runtime/evidence pin 和 `SHA256SUMS`，并生成带 `.sha256` 的 zip/tar.gz 归档。GitHub Actions artifact 名也包含 source SHA，artifact/checksum 位于该 PR commit 对应的 Packaging workflow run；不创建正式 release 或公开镜像。
 
 冻结 launcher smoke 使用合成 embedding endpoint，只验证打包、资源定位、provider 适配、API 鉴权与生命周期；不会验证真实大模型推理。Docker CI 另外运行固定 API 的直接 Docker smoke 和 root Compose launcher smoke。本机若无 Docker，不能把 CI 结果称为本机 Docker 验证。
 
-Docker smoke 需要 Docker Engine 与 Compose，可在 pinned API checkout 环境运行 `python packaging/internal/docker_smoke.py` 和 `python packaging/internal/docker_launcher_smoke.py`。
+Docker smoke 需要 Docker Engine 与 Compose，可在 pinned API checkout 环境运行 `python packaging/internal/docker_smoke.py` 和 `python packaging/internal/docker_launcher_smoke.py`。根 Dockerfile 构建时由 `packaging/prepare_api.py` 从固定 API SHA 物化并校验 `server/server_api.py` 与 `config.example.json`；launcher smoke 不再通过临时 API bind mount 掩盖镜像内容。构建需要访问 GitHub raw API 源；也可在有固定 checkout 的内网构建中传 `--source-root` 预物化后再构建。
 
 ## 签名、许可与已知限制
 

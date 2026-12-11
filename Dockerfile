@@ -14,11 +14,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 COPY . /app
+ARG FISH_SOURCE_SHA=unrecorded-local-build
+ENV FISH_SOURCE_SHA=${FISH_SOURCE_SHA}
 
 RUN if [ ! -f /app/pyproject.toml ] || [ ! -f /app/launcher/fish_launcher/__main__.py ]; then \
       echo "BLOCKED-ON-LAUNCHER: packaged fish_launcher and root pyproject.toml are required" >&2; \
       exit 1; \
     fi \
+ && python packaging/prepare_api.py --destination /app \
  && python -m pip install --upgrade pip \
  && python -m pip install -r packaging/requirements-runtime.txt \
  && python -m pip install --no-deps . \

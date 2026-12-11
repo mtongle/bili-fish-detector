@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -96,40 +97,61 @@ def wait_ready() -> dict:
         except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
             last_error = exc
         time.sleep(1)
-    diagnostics = run_compose("ps", "--all", check=False)
-    logs = run_compose("logs", "--no-color", "fish-detector", check=False)
-    inspection = inspect_container()
-    container_logs = service_exec("sh", "-c", "for f in /data/logs/*; do echo ===$f; cat \"$f\"; done", check=False)
-    config = service_exec("python", "-c",
-                          "import json; from pathlib import Path; p=Path('/data/config.json'); d=json.loads(p.read_text()) if p.exists() else {}; d.pop('_api_key',None); d.pop('_emb_key',None); print(json.dumps(d,sort_keys=True))", check=False)
-    safe_logs = re.sub(r"(?im)(FISH_API_KEY|FISH_EMB_KEY|api[_-]?key)\s*[=:]\s*\S+", r"\1=<redacted>", container_logs.stdout + container_logs.stderr)
-    DIAGNOSTICS.write_text(
-        "compose ps --all:\n" + diagnostics.stdout + diagnostics.stderr +
-        "\ncompose logs fish-detector:\n" + logs.stdout + logs.stderr +
-        "\ncontainer inspect:\n" + inspection +
-        "\ncontainer /data/logs (redacted):\n" + safe_logs +
-        "\ncontainer config (redacted):\n" + config.stdout + config.stderr +
-        "\nlauncher environment contract:\nFISH_API_KEY=<redacted>\nFISH_CONFIG=/data/config.json\nFISH_RESOURCE_ROOT=/app\nFISH_SERVER_SCRIPT=/app/server/server_api.py\n",
-        encoding="utf-8",
-    )
-    raise TimeoutError(
-        f"Docker launcher did not serve shallow health: {last_error}\n"
-        f"compose ps:\n{diagnostics.stdout}\n{diagnostics.stderr}\n"
-        f"compose logs:\n{logs.stdout}\n{logs.stderr}"
-    )
+    raise TimeoutError(f"Docker launcher did not serve shallow health: {last_error}")
 
 
 def inspect_container() -> str:
     container = run_compose("ps", "--all", "-q", "fish-detector", check=False).stdout.strip()
     if not container:
         return "no fish-detector container id"
-    result = subprocess.run(
-        ["docker", "inspect", "--format",
-         "{{json .State}}\n{{json .Config.Env}}\n{{json .Config.Cmd}}\n{{json .Config.Entrypoint}}", container],
-        text=True, capture_output=True, check=False,
-    )
-    text = result.stdout + result.stderr
-    return text.replace("FISH_API_KEY=", "FISH_API_KEY=<redacted>").replace("FISH_EMB_KEY=", "FISH_EMB_KEY=<redacted>")
+    result = subprocess.run(["docker", "inspect", container],
+                            text=True, capture_output=True, check=False)
+    if result.returncode:
+        return result.stderr
+    item = json.loads(result.stdout)[0]
+    cfg = item["Config"]
+    env = {}
+    for row in cfg.get("Env", []):
+        name, _, value = row.partition("=")
+        if name.startswith("FISH_"):
+            env[name] = "<redacted>" if any(part in name.upper() for part in ("KEY", "SECRET", "TOKEN")) else value
+    return json.dumps({"State": item["State"], "Env": env, "Cmd": cfg.get("Cmd"),
+                       "Entrypoint": cfg.get("Entrypoint"), "Mounts": item.get("Mounts")}, indent=2)
+
+
+def collect_diagnostics(outcome: str) -> None:
+    ps = run_compose("ps", "--all", check=False)
+    logs = run_compose("logs", "--no-color", "fish-detector", check=False)
+    code = r'''
+import json
+from pathlib import Path
+secrets = []
+for path in Path('/data/secrets').glob('*'):
+    if path.is_file():
+        value = path.read_text(encoding='utf-8', errors='replace').strip()
+        if value: secrets.append(value)
+def redact(value):
+    if isinstance(value, dict):
+        return {k: ('<redacted>' if any(p in k.lower() for p in ('key','secret','token')) else redact(v)) for k,v in value.items()}
+    if isinstance(value, list): return [redact(v) for v in value]
+    if isinstance(value, str):
+        for secret in secrets: value = value.replace(secret, '<redacted>')
+    return value
+print('Runtime identity: installed Python console script fish-detector / fish_launcher; native artifacts use PyInstaller.')
+for path in sorted(Path('/data/logs').glob('*')):
+    if path.is_file(): print(str(path) + ':\n' + redact(path.read_text(encoding='utf-8', errors='replace')))
+path = Path('/data/config.json')
+print('launcher config: ' + json.dumps(redact(json.loads(path.read_text())) if path.exists() else {}, sort_keys=True))
+'''
+    data = run_compose("run", "--rm", "--no-deps", "-T", "--entrypoint", "python",
+                       "fish-detector", "-c", code, check=False)
+    content = (f"Outcome: {outcome}\ncompose ps --all:\n{ps.stdout}{ps.stderr}\n"
+               f"compose logs --no-color fish-detector:\n{logs.stdout}{logs.stderr}\n"
+               f"docker inspect State/ExitCode/Health/Env/Cmd/Mounts:\n{inspect_container()}\n"
+               f"persistent data diagnostics (redacted):\n{data.stdout}{data.stderr}\n")
+    content = re.sub(r"(?im)(FISH_API_KEY|FISH_EMB_KEY|api[_-]?key)\s*[=:]\s*\S+", r"\1=<redacted>", content)
+    DIAGNOSTICS.write_text(content, encoding="utf-8")
+    print(content, flush=True)
 
 
 def run() -> None:
@@ -138,6 +160,9 @@ def run() -> None:
     COMPOSE_ENV["FISH_SMOKE_PORT"] = str(port)
     COMPOSE_ENV["FISH_SMOKE_API_SOURCE"] = str(API_SOURCE.resolve())
     COMPOSE_ENV["FISH_SMOKE_CONFIG_SOURCE"] = str(CONFIG_SOURCE.resolve())
+    packaging_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                                    check=True, capture_output=True, text=True).stdout.strip()
+    COMPOSE_ENV["FISH_SOURCE_SHA"] = packaging_sha
     global BASE
     BASE = f"http://127.0.0.1:{port}"
 
@@ -148,6 +173,16 @@ def run() -> None:
     if not isinstance(embedding, dict) or embedding.get("provider") != "ollama":
         raise AssertionError(f"FISH_EMBEDDING_PROVIDER=ollama did not reach API through launcher: {embedding!r}")
     print("Docker default entrypoint /health=200, API provider=ollama: PASS")
+    manifest_result = service_exec("cat", "/app/SOURCE_MANIFEST.json")
+    manifest = json.loads(manifest_result.stdout)
+    if manifest["sources"].get("packaging") != packaging_sha or manifest["sources"].get("api") != EXPECTED_API_SHA:
+        raise AssertionError(f"Docker source provenance mismatch: {manifest!r}")
+    for path in (API_SOURCE, CONFIG_SOURCE):
+        relative = "server/" + path.name
+        expected_digest = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        if manifest["api_files_sha256"].get(relative) != expected_digest:
+            raise AssertionError(f"Image API source differs from pinned checkout: {relative}")
+    print("Docker image contains exact pinned API/config; no runtime API bind mount: PASS")
 
     status_result = service_exec("fish-detector", "status", "--json")
     status = json.loads(status_result.stdout)
@@ -155,9 +190,9 @@ def run() -> None:
         if status.get(field) is not True:
             raise AssertionError(f"Docker launcher status {field} is not true: {status!r}")
     print("Docker fish-detector status --json process/api/embedding ready: PASS")
-    processes = service_exec("python", "-c", "import pathlib; rows=[]; [rows.append(f'{p.name}:'+p.joinpath('cmdline').read_bytes().replace(bytes([0]),b' ').decode(errors='replace')) for p in pathlib.Path('/proc').iterdir() if p.name.isdigit() and p.joinpath('cmdline').exists()]; print('\\n'.join(rows))")
-    if processes.returncode != 0 or ("fish_launcher" not in processes.stdout and "fish-detector" not in processes.stdout):
-        raise AssertionError(f"Docker process table does not show the launcher entrypoint: {processes.stdout} {processes.stderr}")
+    processes = service_exec("python", "-c", "import json,pathlib; p=json.loads(pathlib.Path('/data/run/server.pid').read_text()); c=pathlib.Path('/proc/'+str(p['pid'])+'/cmdline').read_bytes().replace(bytes([0]),b' ').decode(); assert '--serve-api' in c and 'fish_launcher' in c and p['marker'] in c and p['token'] in c; print('launcher-owned python -m fish_launcher --serve-api verified (ownership token not logged)')")
+    if processes.returncode != 0:
+        raise AssertionError(f"Docker API process identity was not verified: {processes.stderr}")
     print("Docker process table confirms fish-detector launcher owns the API child: PASS")
 
     key_result = service_exec("python", "-c",
@@ -204,7 +239,7 @@ def run() -> None:
         raise AssertionError(f"Docker launcher stop failed: {stop.stderr}")
     print("Docker launcher stop command: PASS")
 
-    container = run_compose("ps", "-q", "fish-detector").stdout.strip()
+    container = run_compose("ps", "--all", "-q", "fish-detector").stdout.strip()
     deadline = time.monotonic() + 15
     while container and time.monotonic() < deadline:
         state = subprocess.run(
@@ -236,7 +271,11 @@ def run() -> None:
 def main() -> int:
     try:
         run()
+        collect_diagnostics("PASS; synthetic embedding lifecycle")
         return 0
+    except Exception as exc:
+        collect_diagnostics(f"FAIL: {type(exc).__name__}: {exc}")
+        raise
     finally:
         run_compose("down", "--volumes", "--remove-orphans", "--rmi", "local", check=False)
 

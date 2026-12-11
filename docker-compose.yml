@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        FISH_SOURCE_SHA: ${FISH_SOURCE_SHA:-unrecorded-local-build}
     image: fish-detector:local
     restart: unless-stopped
     ports:

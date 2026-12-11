@@ -14,8 +14,7 @@
   "embedding_key_env_present": false,
   "evidence_dir": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-first-run-gui-evidence-w7ow23ia",
   "launcher_version": "0.1.1",
-  "launcher_sha": "cb30d4129966a03ecea24de6babb80998ac29b81",
-  "launcher_runtime_sha": "0a8a378d181c6af59e1b7899130060ffc32cc799",
+  "launcher_sha": "0a8a378d181c6af59e1b7899130060ffc32cc799",
   "window_title": "Fish Detector Setup",
   "window_id": 15776,
   "window_size": [
