@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = ("pyproject.toml", "fish_launcher/__main__.py")
 PACKAGES = ("PyInstaller", "numpy", "onnxruntime", "tokenizers")
+ROOT_FILES = (
+    "LICENSE", "PACKAGING.md",
+    "start.bat", "stop.bat", "doctor.bat",
+    "start.command", "stop.command", "doctor.command",
+    "start.sh", "stop.sh", "doctor.sh",
+)
 
 
 def source_identity() -> tuple[str, str, str]:
@@ -96,6 +103,9 @@ def main() -> int:
     if not bundle.is_dir():
         print(f"PyInstaller did not create expected bundle: {bundle}", file=sys.stderr)
         return 1
+    for name in ROOT_FILES:
+        source = ROOT / "packaging" / "native" / name if name not in ("LICENSE", "PACKAGING.md") else ROOT / name
+        shutil.copy2(source, bundle / name)
     (bundle / "SOURCE_SHA").write_text(sha + "\n", encoding="ascii")
     if os_tag != "windows":
         for wrapper in bundle.glob("*.sh"):
