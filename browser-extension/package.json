@@ -4,7 +4,7 @@
   "private": true,
   "description": "Local-only, opt-in Bilibili comment tools for Chromium MV3",
   "scripts": {
-    "test": "node --test test/*.test.cjs",
+    "test": "node --unhandled-rejections=strict --test test/*.test.cjs",
     "build": "node scripts/build.cjs",
     "smoke": "node scripts/chromium-smoke.cjs"
   },

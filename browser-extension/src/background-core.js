@@ -19,6 +19,10 @@
       }
     } catch {}
   }
+  async function abortAndCancelResponse(controller, response) {
+    try { controller?.abort(); } catch {}
+    await cancelResponseBody(response);
+  }
   async function readBoundedText(response) {
     const reader = response.body?.getReader?.();
     if (!reader) C.fail('API_PROTOCOL');
@@ -36,7 +40,7 @@
       }
       return text + decoder.decode();
     } catch (error) {
-      await reader.cancel().catch(() => {});
+      try { await reader.cancel(); } catch {}
       throw error;
     } finally {
       try { reader.releaseLock(); } catch {}
@@ -80,13 +84,13 @@
         });
         if (!response.ok) {
           const code = `API_${response.status}`;
+          await abortAndCancelResponse(controller, response);
           C.fail(Object.hasOwn(C.errors, code) ? code : 'API_HTTP');
         }
         const contentLength = Number(response.headers.get('content-length'));
         if (contentLength > MAX_RESPONSE_BYTES) {
           // Abort the network even if body.cancel rejects because the stream is locked.
-          controller.abort();
-          await cancelResponseBody(response);
+          await abortAndCancelResponse(controller, response);
           C.fail('API_PROTOCOL');
         }
         const raw = await readBoundedText(response);
@@ -96,9 +100,11 @@
         if (snapshot !== revision || !config.enabled || !config.aiEnabled || controller.signal.aborted) C.fail('STALE');
         return {ok: true, revision, results};
       } catch (error) {
+        // Fetch rejection or a timed-out read may leave a network operation pending.
+        try { controller.abort(); } catch {}
         if (snapshot !== revision) C.fail('STALE');
-        if (timedOut) C.fail('API_TIMEOUT');
         if (error?.code && Object.hasOwn(C.errors, error.code)) throw error;
+        if (timedOut) C.fail('API_TIMEOUT');
         C.fail('API_NETWORK');
       } finally {
         clearTimeout(timer);
@@ -132,6 +138,6 @@
     }
     return {handle, ready};
   }
-  root.BiliFishBackground = {createService, readBoundedText, cancelResponseBody, MAX_RESPONSE_BYTES};
+  root.BiliFishBackground = {createService, readBoundedText, cancelResponseBody, abortAndCancelResponse, MAX_RESPONSE_BYTES};
   if (typeof module !== 'undefined') module.exports = {createService};
 })(globalThis);

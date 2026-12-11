@@ -63,8 +63,10 @@ test('401, 400, 413, 502, server errors, timeouts and offline failures map to sa
     assert.equal(result.code, code);
     assert.equal(JSON.stringify(result).includes('secret'), false);
   }
-  const {service: offline} = makeService(async () => { throw new Error('secret URL and key'); });
+  let offlineSignal;
+  const {service: offline} = makeService(async (url, options) => { offlineSignal = options.signal; throw new Error('secret URL and key'); });
   assert.equal((await offline.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'comment'}]}, sender)).code, 'API_NETWORK');
+  assert.equal(offlineSignal.aborted, true);
   const {service: timeout} = makeService((url, options) => new Promise((resolve, reject) => {
     options.signal.addEventListener('abort', () => reject(new Error('aborted')));
   }), 10);
@@ -136,6 +138,41 @@ test('oversized Content-Length aborts an actual HTTP Fetch stream before the ser
   await connectionClosed;
   assert.ok(bytesSent < totalBytes, 'server must stop before transmitting the advertised 4 MiB');
 });
+for (const ending of ['large', 'never-ending']) test('HTTP 500 cancels an actual ' + ending + ' Fetch body promptly', {timeout: 5000}, async t => {
+  const totalBytes = 4 * 1024 * 1024;
+  let bytesSent = 0;
+  let interval;
+  let closed;
+  const connectionClosed = new Promise(resolve => { closed = resolve; });
+  const server = http.createServer((request, response) => {
+    request.resume();
+    const headers = {'Content-Type': 'application/json'};
+    if (ending === 'large') headers['Content-Length'] = String(totalBytes);
+    response.writeHead(500, headers);
+    response.flushHeaders();
+    response.on('close', () => { clearInterval(interval); closed(); });
+    interval = setInterval(() => {
+      bytesSent += 16 * 1024;
+      response.write(Buffer.alloc(16 * 1024, 101));
+      if (ending === 'large' && bytesSent >= totalBytes) { clearInterval(interval); response.end(); }
+    }, 10);
+  });
+  t.after(async () => {
+    clearInterval(interval);
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + server.address().port + '/v1/score';
+  const {service} = makeService((unused, options) => fetch(url, options), 2000,
+    {apiBase: 'http://127.0.0.1:' + server.address().port});
+  const started = Date.now();
+  const result = await service.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'synthetic protocol input'}]}, sender);
+  assert.equal(result.code, 'API_HTTP');
+  assert.ok(Date.now() - started < 1000, 'fixed non-2xx error should return promptly');
+  await connectionClosed;
+  assert.ok(bytesSent < totalBytes, 'server must stop before transmitting the advertised 4 MiB error body');
+});
 test('locked or failing cancellation cannot mask the advertised-length protocol error', async () => {
   let signal;
   let cancelAttempts = 0;
@@ -150,6 +187,91 @@ test('locked or failing cancellation cannot mask the advertised-length protocol 
   assert.equal(result.code, 'API_PROTOCOL');
   assert.equal(signal.aborted, true);
   assert.equal(cancelAttempts, 1);
+});
+test('non-2xx cancellation failures cannot mask fixed errors for 4xx, 5xx or redirects', async () => {
+  for (const [status, code] of [[400, 'API_400'], [401, 'API_401'], [413, 'API_413'],
+    [429, 'API_429'], [500, 'API_HTTP'], [502, 'API_502'], [302, 'API_HTTP']]) {
+    let signal;
+    let cancelAttempts = 0;
+    const {service} = makeService(async (unused, options) => {
+      signal = options.signal;
+      return {ok: false, status, headers: {get: () => null}, body: {
+        cancel: async () => { cancelAttempts++; throw new Error('locked body'); },
+        getReader: () => { throw new Error('locked body'); }
+      }};
+    });
+    const result = await service.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'comment'}]}, sender);
+    assert.equal(result.code, code);
+    assert.equal(signal.aborted, true);
+    assert.equal(cancelAttempts, 1);
+  }
+});
+test('fixed HTTP errors survive cancellation rejection after the timer fires', async () => {
+  const {service} = makeService(async () => ({ok: false, status: 401, body: {
+    cancel: async () => { await new Promise(resolve => setTimeout(resolve, 20)); throw new Error('cancel failed'); },
+    getReader: () => { throw new Error('locked body'); }
+  }}), 5);
+  const result = await service.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'comment'}]}, sender);
+  assert.equal(result.code, 'API_401');
+});
+test('success, HTTP failure, fetch rejection and timeout release the active slot and timer', async () => {
+  const message = {type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'comment'}]};
+  for (const outcome of ['success', 'http', 'rejected', 'timeout']) {
+    let calls = 0;
+    let firstSignal;
+    let successResponse;
+    const {service} = makeService(async (url, options) => {
+      calls++;
+      if (calls > 1) return new Response(JSON.stringify({results: [{id: 'x', p_fish: .4}]}));
+      firstSignal = options.signal;
+      if (outcome === 'http') return new Response('error', {status: 500});
+      if (outcome === 'rejected') throw new TypeError('fetch rejected');
+      if (outcome === 'timeout') return new Promise((resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(new Error('aborted')), {once: true});
+      });
+      successResponse = new Response(JSON.stringify({results: [{id: 'x', p_fish: .4}]}));
+      return successResponse;
+    }, 20);
+    const first = await service.handle(message, sender);
+    if (outcome === 'success') {
+      assert.equal(first.ok, true);
+      assert.equal(successResponse.body.locked, false, 'successful bounded read releases its reader');
+    } else {
+      assert.equal(first.code, {http: 'API_HTTP', rejected: 'API_NETWORK', timeout: 'API_TIMEOUT'}[outcome]);
+      assert.equal(firstSignal.aborted, true);
+    }
+    const second = await service.handle(message, sender);
+    assert.equal(second.ok, true, 'same tab can score again after ' + outcome);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    if (outcome === 'success') assert.equal(firstSignal.aborted, false, 'success clears its deadline timer');
+  }
+});
+test('redirect rejection aborts Fetch and closes the error stream without following Location', {timeout: 5000}, async t => {
+  let interval;
+  let followed = 0;
+  let closed;
+  const connectionClosed = new Promise(resolve => { closed = resolve; });
+  const server = http.createServer((request, response) => {
+    request.resume();
+    if (request.url === '/redirect-target') { followed++; response.end('unexpected'); return; }
+    response.writeHead(302, {Location: '/redirect-target'});
+    response.flushHeaders();
+    response.on('close', () => { clearInterval(interval); closed(); });
+    interval = setInterval(() => response.write('redirect body'), 10);
+  });
+  t.after(async () => {
+    clearInterval(interval); server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  let signal;
+  const {service} = makeService((url, options) => { signal = options.signal; return fetch(url, options); }, 2000,
+    {apiBase: 'http://127.0.0.1:' + server.address().port});
+  const result = await service.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'synthetic input'}]}, sender);
+  assert.equal(result.code, 'API_NETWORK');
+  assert.equal(signal.aborted, true);
+  await connectionClosed;
+  assert.equal(followed, 0);
 });
 test('saving options changes revision, restores storage/key and aborts prior revision', async () => {
   let release;
