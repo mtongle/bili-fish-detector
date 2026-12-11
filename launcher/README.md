@@ -82,3 +82,12 @@ The coordinator separately recorded one real macOS Ollama 0.40.21 observation: e
 ## Handoff
 
 1号 can keep the existing API unchanged; the launcher sets FISH_CONFIG, FISH_API_KEY, FISH_API_BASE, FISH_EMB_PROVIDER, FISH_EMB_MODEL, FISH_EMB_KEY, FISH_MODEL_PATH, FISH_HOST, and FISH_PORT before invoking it. API fixed head 9c9d5697feb72cf91596628dd15b15e0988c8957 passed the synthetic-embedding real process smoke above. 3号 should wire the console entry point/frozen resource collection around fish_launcher.entry.child_command, include the existing API and model assets, and test the hidden --serve-api path in the actual PyInstaller one-folder build. The current branch intentionally does not modify server/server_api.py, server/config.example.json, model assets, or embedded inference code.
+
+## Follow-up real-model and first-run evidence
+
+The committed evidence snapshots for launcher 0.1.1 / 0a8a378 are in `launcher/evidence/`.
+
+- `real-embedded-macos.json` records a clean temporary `FISH_DATA_DIR` with no model directory. The launcher performed an explicit real int8 download (start elapsed 14.689 s), verified all three exact sizes/SHA-256 values, started the sidecar and API 9c9d569, returned two finite 768-dimensional vectors with L2 norms 1.0 through `/health?deep=1`, scored two comments through `/v1/score` (`p_fish` 0.003202 and 0.002003), reported process_alive/api_ready/embedding_ready true, and stopped both owned processes; both PID records were removed and the temporary data/model directories were deleted. The HTML sidecar health reports `CPUExecutionProvider`. The real network succeeded on first attempts, so this run did not exercise retry; retry/backoff and SHA-mismatch branches are covered only by mock-transport unit tests. This is real ONNX int8 inference on CPU, not Ollama/MLX, and no semantic-accuracy equivalence with a real `embeddinggemma-2:latest` service is claimed.
+- `first-run-gui-macos.json` and `first-run-gui-macos.png` record an actual non-terminal launch from an empty data directory with no provider/API-key/embedding-key environment. The tkinter window rendered and was inspected via Orca computer-use. The window was then closed/cancelled; the Save-and-start path and a packaged native double-click were not tested. No config, API key, sidecar, or API PID was created by this GUI run.
+
+These snapshots are evidence only; their temporary logs and data were cleaned by the harness. Windows/Linux, native bundle, real Ollama installation, GPU acceleration, and cross-platform behavior remain unverified.
