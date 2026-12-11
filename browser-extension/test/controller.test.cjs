@@ -75,6 +75,18 @@ test('score-only mode displays estimates and never changes comment visibility', 
   assert.equal(record.action, null);
   assert.match(record.row.textContent, /模型估计 0\.990/);
 });
+test('explicit scoring splits loaded comments into bounded batches and maps all results', async t => {
+  const h = harness({count: 40, replies: 0, send: async message => ({
+    ok: true, revision: message.revision,
+    results: [...message.comments].reverse().map(comment => ({id: comment.id, p_fish: .5}))
+  })}); t.after(h.close);
+  h.setConfig({aiEnabled: true});
+  await h.controller.scoreLoaded();
+  const batches = h.messages.filter(message => message.type === 'SCORE');
+  assert.deepEqual(batches.map(batch => batch.comments.length), [32, 8]);
+  assert.equal(new Set(batches.flatMap(batch => batch.comments.map(comment => comment.id))).size, 40);
+  assert.ok(h.controller.inspect().records.every(record => record.score === .5));
+});
 test('API failures leave comments readable and render only a fixed diagnostic', async t => {
   const h = harness({count: 1, replies: 0, send: async () => ({ok: false, code: 'API_401', message: 'secret must not leak'})}); t.after(h.close);
   h.setConfig({aiEnabled: true});
