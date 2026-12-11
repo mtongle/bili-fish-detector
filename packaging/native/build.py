@@ -164,7 +164,7 @@ def main() -> int:
         print(f"PyInstaller did not create expected bundle: {bundle}", file=sys.stderr)
         return 1
     for name in ROOT_FILES:
-        source = ROOT / "packaging" / "native" / name if name not in ("LICENSE", "PACKAGING.md") else ROOT / name
+        source = ROOT / name if name in ("LICENSE", "PACKAGING.md", "SOURCE_MANIFEST.md") else ROOT / "packaging" / "native" / name
         shutil.copy2(source, bundle / name)
     (bundle / "SOURCE_SHA").write_text(sha + "\n", encoding="ascii")
     (bundle / "BASE_SOURCE_SHA").write_text(base_sha + "\n", encoding="ascii")
