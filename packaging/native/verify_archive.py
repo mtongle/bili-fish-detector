@@ -23,10 +23,10 @@ def archived_files(archive: Path) -> dict[str, bytes]:
     with tarfile.open(archive, "r:gz") as bundle:
         result = {}
         for item in bundle.getmembers():
-            if item.isfile():
+            if item.isfile() or item.issym() or item.islnk():
                 stream = bundle.extractfile(item)
                 if stream is None:
-                    raise ValueError(f"cannot read archive member {item.name}")
+                    continue  # Directory symlinks are not checksum entries.
                 result[item.name] = stream.read()
         return result
 
@@ -72,6 +72,13 @@ def main() -> int:
         raise ValueError(f"archive SOURCE_SHA {source_sha} != expected {args.source_sha}")
     if api_sha != API_SHA:
         raise ValueError(f"archive API pin {api_sha} != {API_SHA}")
+    for relative, expected_digest in {
+        "server/server_api.py": "20a378e05a2179df5ab83a0d656af1f02960b1ee01dd29d0a3f7277ba1103d62",
+        "server/config.example.json": "91da73b4951e8e5545460adece85881fec75eadd258cfdddf99bd56ab1c28488",
+    }.items():
+        packaged_path = "_internal/" + relative if f"{root}/_internal/{relative}" in files else relative
+        if digest(content(packaged_path).replace(b"\r\n", b"\n")) != expected_digest:
+            raise ValueError(f"archive API content differs from reviewed API: {relative}")
     for name, expected_pin in {
         "BASE_SOURCE_SHA": "3b99c1b5046663fc446b238fe7a69b8073d8c6db",
         "LAUNCHER_SOURCE_SHA": "cb30d4129966a03ecea24de6babb80998ac29b81",
