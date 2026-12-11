@@ -199,13 +199,15 @@ jobs:
         run: |
           shasum -a 256 browser-extension/dist/*.zip userscript/dist/*.user.js userscript/dist/*.zip \
             >> "$GITHUB_STEP_SUMMARY"
+      - name: Stage plugin artifacts for upload
+        run: |
+          mkdir -p artifacts/web
+          cp browser-extension/dist/*.zip artifacts/web/
+          cp userscript/dist/*.user.js userscript/dist/*.zip artifacts/web/
       - uses: actions/upload-artifact@v4
         with:
           name: web-clients-${{ github.event.pull_request.head.sha || github.sha }}
-          path: |
-            browser-extension/dist/*.zip
-            userscript/dist/*.user.js
-            userscript/dist/*.zip
+          path: artifacts/web/*
           if-no-files-found: error
           retention-days: 30
 
