@@ -5,7 +5,7 @@ import secrets
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from .config import Layout, api_config, write_json_atomic, write_secret
+from .config import Layout, launcher_config, write_json_atomic, write_secret
 from .errors import LauncherError
 from .model import files_valid, model_dir
 from .providers import api_provider_name
@@ -47,6 +47,7 @@ def first_run_gui(layout: Layout, config: dict) -> dict:
         selected = provider.get()
         values = dict(config)
         values["_launcher_provider"] = selected
+        values["launcher_provider"] = selected
         values["embedding_provider"] = api_provider_name(selected)
         if selected == "openai":
             if not key.get() and not os.environ.get("FISH_EMB_KEY"):
@@ -64,13 +65,13 @@ def first_run_gui(layout: Layout, config: dict) -> dict:
             values["api_base"] = "http://127.0.0.1:8791/v1"
             values["embedding_model"] = "embeddinggemma-2:latest"
             write_secret(layout.embedding_key, secrets.token_urlsafe(24))
-            target = model_dir({}, layout.models)
+            target = model_dir(os.environ, layout.models)
             if not files_valid(target) and not download.get() and not messagebox.askyesno(
                     "Confirm model download", "Download the verified 346 MB int8 model?", parent=root):
                 messagebox.showinfo("Setup saved", "Embedded mode is selected. Start again with --download to fetch the model.", parent=root)
             elif not files_valid(target):
                 values["_allow_model_download"] = True
-        write_json_atomic(layout.config, api_config(values))
+        write_json_atomic(layout.config, launcher_config(values))
         result = values
         root.destroy()
 

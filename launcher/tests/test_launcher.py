@@ -6,6 +6,7 @@ import io
 import json
 import os
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -22,7 +23,8 @@ from unittest import mock
 
 from fish_launcher.cli import main
 from fish_launcher import __version__
-from fish_launcher.config import Layout, api_config, default_config, default_data_dir, ensure_api_key, write_json_atomic
+from fish_launcher.config import (Layout, api_config, default_config, default_data_dir, ensure_api_key,
+                                  launcher_config, load_config, write_json_atomic)
 from fish_launcher.errors import LauncherError
 from fish_launcher.hardware import detect_hardware, parse_apple_displays, parse_nvidia_smi
 from fish_launcher.lifecycle import (_effective_config, _embedding_key_source, _env_for_child,
@@ -31,6 +33,7 @@ from fish_launcher.model import INT8_FILES, download_model, ensure_model
 from fish_launcher.processes import owned_process, terminate_owned
 from fish_launcher.providers import api_provider_name, normalize_api_base, ollama_api_base, validate_provider
 from fish_launcher.sidecar import make_handler
+from fish_launcher.trust import bundled_ca_file, configure_frozen_tls
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -93,16 +96,19 @@ class LocalMockProvider:
 
 
 class TestConfigAndFirstRun(unittest.TestCase):
-    def test_only_api_embedding_provider_is_persisted(self):
+    def test_launcher_and_api_config_have_separate_provider_names(self):
         cfg = default_config()
         self.assertNotIn("provider", cfg)
         self.assertNotIn("_launcher_provider", cfg)
         self.assertEqual(cfg["embedding_provider"], "openai")
+        self.assertEqual(cfg["launcher_provider"], "openai")
         cfg.update({"provider": "legacy", "_launcher_provider": "embedded", "_allow_model_download": True})
         saved = api_config(cfg)
         self.assertNotIn("provider", saved)
         self.assertFalse(any(key.startswith("_") for key in saved))
         self.assertEqual(saved["embedding_provider"], "openai")
+        self.assertNotIn("launcher_provider", saved)
+        self.assertEqual(launcher_config(cfg)["launcher_provider"], "openai")
 
     def test_data_dir_defaults(self):
         self.assertEqual(default_data_dir({}, home=Path("/home/person"), system="Linux"),
@@ -138,7 +144,9 @@ class TestConfigAndFirstRun(unittest.TestCase):
             self.assertNotIn("_allow_model_download", saved)
             self.assertNotIn("provider", saved)
             self.assertNotIn("_launcher_provider", saved)
+            self.assertEqual(saved["launcher_provider"], "embedded")
             self.assertEqual(saved["embedding_provider"], "openai")
+            self.assertEqual(_effective_config(layout)["_launcher_provider"], "embedded")
             self.assertTrue(layout.embedding_key.exists())
             self.assertFalse(layout.api_key.exists())
             self.assertNotIn(layout.embedding_key.read_text().strip(), "\n".join(output))
@@ -154,6 +162,113 @@ class TestConfigAndFirstRun(unittest.TestCase):
             self.assertEqual(layout.embedding_key.read_text().strip(), "external-mock-secret")
             self.assertNotIn("external-mock-secret", "\n".join(output))
 
+    def test_all_providers_persist_and_reload_with_env_precedence(self):
+        for provider in ("openai", "ollama", "embedded"):
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as temp, \
+                 mock.patch.dict(os.environ, {"FISH_DATA_DIR": temp}, clear=True):
+                layout = Layout.from_env(); layout.ensure()
+                answers = iter({"openai": ["1", "http://mock.invalid/v1", "mock-model"],
+                                "ollama": ["2", "embeddinggemma-2:latest"],
+                                "embedded": ["3", "n"]}[provider])
+                first_run_setup(layout, default_config(), input_fn=lambda _: next(answers),
+                                secret_input_fn=lambda _: "test-secret", output_fn=lambda _: None)
+                saved = json.loads(layout.config.read_text())
+                self.assertEqual(saved["launcher_provider"], provider)
+                self.assertEqual(saved["embedding_provider"], api_provider_name(provider))
+                self.assertEqual(_effective_config(layout)["launcher_provider"], provider)
+                for override in ("openai", "ollama", "embedded"):
+                    os.environ["FISH_EMBEDDING_PROVIDER"] = override
+                    cfg = _effective_config(layout)
+                    self.assertEqual(cfg["_launcher_provider"], override)
+                    self.assertEqual(cfg["embedding_provider"], api_provider_name(override))
+                self.assertEqual(json.loads(layout.config.read_text()), saved)
+
+    def test_legacy_config_migration_never_guesses_embedded_from_url(self):
+        cases = [({}, "openai"), ({"embedding_provider": "openai"}, "openai"),
+                 ({"embedding_provider": "ollama"}, "ollama"),
+                 ({"provider": "embedded", "embedding_provider": "openai"}, "embedded"),
+                 ({"embedding_provider": "embedded"}, "embedded"),
+                 ({"provider": "openai", "embedding_provider": "ollama"}, "ollama"),
+                 ({"provider": "embedded", "launcher_provider": "ollama"}, "ollama"),
+                 ({"embedding_provider": "openai", "api_base": "http://127.0.0.1:8791/v1"}, "openai"),
+                 ({"embedding_provider": "openai", "api_base": "http://127.0.0.1:8791/v1",
+                   "embedding_model": "embeddinggemma-2:latest"}, "openai")]
+        for original, expected in cases:
+            with self.subTest(original=original), tempfile.TemporaryDirectory() as temp:
+                layout = Layout.from_env({"FISH_DATA_DIR": temp}); layout.ensure()
+                write_json_atomic(layout.config, original)
+                loaded = load_config(layout)
+                self.assertEqual(loaded["launcher_provider"], expected)
+                self.assertEqual(loaded["embedding_provider"], api_provider_name(expected))
+                self.assertNotIn("provider", loaded)
+                migrated = json.loads(layout.config.read_text())
+                self.assertEqual(migrated["launcher_provider"], expected)
+                self.assertEqual(migrated["embedding_provider"], api_provider_name(expected))
+                self.assertNotIn("provider", migrated)
+                write_json_atomic(layout.config, launcher_config(loaded))
+                self.assertEqual(load_config(layout)["launcher_provider"], expected)
+
+    def test_invalid_persisted_launcher_provider_is_actionable_and_env_wins(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {}, clear=True):
+            layout = Layout.from_env({"FISH_DATA_DIR": temp})
+            write_json_atomic(layout.config, {"launcher_provider": "typo"})
+            with self.assertRaises(LauncherError) as caught:
+                _effective_config(layout)
+            self.assertEqual(caught.exception.stage, "config")
+            self.assertIn("launcher_provider", caught.exception.hint)
+            os.environ["FISH_EMBEDDING_PROVIDER"] = "embedded"
+            self.assertEqual(_effective_config(layout)["launcher_provider"], "embedded")
+
+    def test_embedded_settings_and_resource_root_survive_reload_for_children(self):
+        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as resources, \
+             mock.patch.dict(os.environ, {"FISH_DATA_DIR": temp}, clear=True), \
+             mock.patch.object(sys, "_MEIPASS", resources, create=True):
+            layout = Layout.from_env(); layout.ensure()
+            saved = default_config()
+            saved.update({"launcher_provider": "embedded", "embedding_provider": "openai",
+                          "api_base": "http://127.0.0.1:18421/v1",
+                          "launcher_embedded_port": 18421,
+                          "launcher_embedded_model_dir": temp + "/verified-model"})
+            write_json_atomic(layout.config, launcher_config(saved))
+            cfg = _effective_config(layout)
+            self.assertEqual(cfg["_launcher_provider"], "embedded")
+            self.assertEqual(cfg["api_base"], "http://127.0.0.1:18421/v1")
+            self.assertEqual(cfg["launcher_embedded_port"], 18421)
+            self.assertEqual(cfg["launcher_embedded_model_dir"], temp + "/verified-model")
+            child = _env_for_child(layout, cfg, api_key="api-key", emb_key="sidecar-key",
+                                   api_base=cfg["api_base"], model=cfg["embedding_model"])
+            self.assertEqual(child["FISH_CONFIG"], str(layout.api_config))
+            self.assertEqual(child["FISH_API_BASE"], "http://127.0.0.1:18421/v1")
+            self.assertEqual(child["FISH_RESOURCE_ROOT"], resources)
+            write_json_atomic(layout.api_config, api_config(cfg))
+            api_saved = json.loads(layout.api_config.read_text())
+            self.assertEqual(api_saved["embedding_provider"], "openai")
+            self.assertFalse(any(key.startswith("launcher_") for key in api_saved))
+
+    def test_non_tty_first_run_uses_gui_and_cancel_reports_failure(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"FISH_DATA_DIR": temp}, clear=True), \
+             mock.patch("fish_launcher.cli.sys.stdin.isatty", return_value=False), \
+             mock.patch("fish_launcher.setup_ui.first_run_gui", side_effect=LauncherError(
+                 "First-run setup was cancelled.", stage="first_run_gui", hint="Run start again.")) as gui:
+            error = io.StringIO()
+            with contextlib.redirect_stderr(error):
+                self.assertEqual(main(["start"]), 1)
+            gui.assert_called_once()
+            self.assertIn("cancelled", error.getvalue())
+            self.assertFalse((Path(temp) / "config.json").exists())
+            self.assertFalse((Path(temp) / "run/server.pid").exists())
+            self.assertFalse((Path(temp) / "secrets/api_key").exists())
+
+    def test_non_tty_explicit_provider_does_not_prompt(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {
+                "FISH_DATA_DIR": temp, "FISH_EMBEDDING_PROVIDER": "embedded"}, clear=True), \
+             mock.patch("fish_launcher.cli.sys.stdin.isatty", return_value=False), \
+             mock.patch("fish_launcher.cli.start", return_value={"api_ready": True}) as begin, \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["start"]), 0)
+            self.assertFalse(begin.call_args.kwargs["gui_setup"])
+            self.assertFalse(begin.call_args.kwargs["interactive"])
+
     def test_manifest_matches_existing_embedder_source(self):
         source = (ROOT / "embedded/fish_embedded/embedder.py").read_text(encoding="utf-8")
         for name, (digest, size, url) in INT8_FILES.items():
@@ -161,6 +276,76 @@ class TestConfigAndFirstRun(unittest.TestCase):
             self.assertIn(digest, source)
             self.assertIn(str(size), source)
             self.assertIn(url.replace("https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/resolve/main/", ""), source)
+
+
+class TestFrozenTrust(unittest.TestCase):
+    def test_frozen_ca_resource_uses_meipass_not_working_directory(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(sys, "_MEIPASS", temp, create=True):
+            expected = Path(temp) / "certifi/cacert.pem"
+            expected.parent.mkdir()
+            expected.write_text("resource")
+            self.assertEqual(bundled_ca_file(), expected.resolve())
+            expected.unlink()
+            with self.assertRaises(LauncherError) as caught:
+                bundled_ca_file()
+            self.assertEqual(caught.exception.stage, "tls_trust")
+
+    def test_empty_frozen_default_store_loads_verified_bundle_and_children_inherit_it(self):
+        import certifi
+        create_default_context = ssl.create_default_context
+        empty = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.assertEqual(empty.get_ca_certs(), [])
+        bundle = Path(certifi.where()).resolve()
+        def platform_missing(*args, **kwargs):
+            return create_default_context(*args, **kwargs) if kwargs.get("cafile") else empty
+        with mock.patch.object(sys, "frozen", True, create=True), \
+             mock.patch.dict(os.environ, {}, clear=True), \
+             mock.patch("fish_launcher.trust.bundled_ca_file", return_value=bundle), \
+             mock.patch("fish_launcher.trust.ssl.create_default_context", side_effect=platform_missing):
+            self.assertEqual(configure_frozen_tls(), bundle)
+            self.assertEqual(os.environ["SSL_CERT_FILE"], str(bundle))
+            context = create_default_context()
+            self.assertGreater(len(context.get_ca_certs()), 0)
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertTrue(context.check_hostname)
+            with tempfile.TemporaryDirectory() as temp:
+                cfg = default_config()
+                child = _env_for_child(Layout.from_env({"FISH_DATA_DIR": temp}), cfg, api_key="a",
+                                       emb_key="b", api_base=cfg["api_base"], model=cfg["embedding_model"])
+                self.assertEqual(child["SSL_CERT_FILE"], str(bundle))
+
+    def test_platform_trust_and_explicit_overrides_are_preserved(self):
+        with mock.patch.object(sys, "frozen", True, create=True), \
+             mock.patch.dict(os.environ, {}, clear=True), \
+             mock.patch("fish_launcher.trust.ssl.create_default_context") as context, \
+             mock.patch("fish_launcher.trust.bundled_ca_file") as bundle:
+            context.return_value.get_ca_certs.return_value = ["platform CA"]
+            self.assertIsNone(configure_frozen_tls())
+            self.assertNotIn("SSL_CERT_FILE", os.environ)
+            bundle.assert_not_called()
+            for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+                with mock.patch.dict(os.environ, {name: "/explicit/trust"}, clear=True):
+                    context.reset_mock()
+                    self.assertIsNone(configure_frozen_tls())
+                    self.assertEqual(os.environ[name], "/explicit/trust")
+                    context.assert_not_called()
+
+    def test_development_tls_defaults_are_unchanged(self):
+        with mock.patch.object(sys, "frozen", False, create=True), \
+             mock.patch("fish_launcher.trust.ssl.create_default_context") as context:
+            self.assertIsNone(configure_frozen_tls())
+            context.assert_not_called()
+
+    def test_invalid_bundle_fails_closed(self):
+        empty = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(sys, "frozen", True, create=True), \
+             mock.patch.dict(os.environ, {}, clear=True), \
+             mock.patch("fish_launcher.trust.ssl.create_default_context", return_value=empty), \
+             mock.patch("fish_launcher.trust.bundled_ca_file", return_value=Path(temp) / "bad.pem"):
+            with self.assertRaises(LauncherError) as caught:
+                configure_frozen_tls()
+            self.assertEqual(caught.exception.stage, "tls_trust")
+            self.assertNotIn("SSL_CERT_FILE", os.environ)
 
 
 class TestOwnership(unittest.TestCase):
@@ -248,7 +433,7 @@ class TestProviderValidation(unittest.TestCase):
             self.assertEqual(env["FISH_EMB_PROVIDER"], "ollama")
             self.assertEqual(env["FISH_EMB_MODEL"], "embeddinggemma-2:latest")
             self.assertEqual(env["FISH_MODEL_PATH"], "/models/pinned.json")
-            self.assertEqual(env["FISH_CONFIG"], str(layout.config))
+            self.assertEqual(env["FISH_CONFIG"], str(layout.api_config))
             self.assertEqual(env["FISH_API_KEY"], "api-source")
             os.environ["FISH_API_BASE"] = "http://127.0.0.1:11439/v1"
             cfg = _effective_config(layout)
@@ -258,6 +443,7 @@ class TestProviderValidation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"FISH_DATA_DIR": temp}, clear=True):
             layout = Layout.from_env(); layout.ensure()
             saved = default_config()
+            saved.pop("launcher_provider")  # Simulate the older API-only config.
             saved["embedding_provider"] = "ollama"
             write_json_atomic(layout.config, saved)
             cfg = _effective_config(layout)
@@ -601,7 +787,11 @@ class TestLocalApiSmoke(unittest.TestCase):
                 saved = json.loads((data / "config.json").read_text())
                 self.assertNotIn("provider", saved)
                 self.assertNotIn("_launcher_provider", saved)
+                self.assertEqual(saved["launcher_provider"], "openai")
                 self.assertEqual(saved["embedding_provider"], "openai")
+                api_saved = json.loads((data / "run/api-config.json").read_text())
+                self.assertEqual(api_saved["embedding_provider"], "openai")
+                self.assertFalse(any(key.startswith("launcher_") for key in api_saved))
                 secret = (data / "secrets/api_key").read_text().strip()
                 self.assertNotIn(secret, started.stdout + started.stderr)
                 api_pid = json.loads((data / "run/server.pid").read_text())["pid"]
