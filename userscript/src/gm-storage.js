@@ -33,7 +33,9 @@
     return normalized;
   }
   function ensure() {
-    return read() || write({config: {...C.DEFAULTS}, revision: newRevision(), serviceKey: ''});
+    const state = read();
+    // Re-persist migrated 0.1 state so later reads use the single-switch schema.
+    return state ? write(state) : write({config: {...C.DEFAULTS}, revision: newRevision(), serviceKey: ''});
   }
   function save(input) {
     if (!C.isRecord(input)) C.fail('INVALID_SETTINGS');

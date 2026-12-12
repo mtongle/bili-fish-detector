@@ -7,7 +7,7 @@ const {createService} = require('../src/background-core.js');
 const extensionId = 'test-extension';
 const sender = {id: extensionId, url: 'https://www.bilibili.com/video/BV1GJ411x7h7/', frameId: 0, tab: {id: 7}};
 function makeService(fetchImpl, timeoutMs = 100, configPatch = {}) {
-  const values = {config: {...C.DEFAULTS, aiEnabled: true, ...configPatch}, revision: 'rev-1', serviceKey: 'test-service-key'};
+  const values = {config: {...C.DEFAULTS, ...configPatch}, revision: 'rev-1', serviceKey: 'test-service-key'};
   const writes = [];
   const storage = {
     setAccessLevel: async args => { storage.accessLevel = args.accessLevel; },
@@ -49,11 +49,13 @@ test('background alone sends the key in header and comments in bounded protocol 
   const publicResult = await service.handle({type: 'GET_PUBLIC'}, sender);
   assert.equal(JSON.stringify(publicResult).includes('test-service-key'), false);
 });
-test('wrong revision, disabled scoring and malformed senders do not make network requests', async () => {
+test('wrong revision, disabled assistant and malformed senders do not make network requests', async () => {
   let calls = 0;
   const {service} = makeService(async () => { calls++; return response({results: []}); });
   assert.equal((await service.handle({type: 'SCORE', revision: 'stale', comments: [{id: 'x', text: 'x'}]}, sender)).code, 'STALE');
   assert.equal((await service.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'x'}]}, {...sender, frameId: 2})).code, 'INVALID_MESSAGE');
+  const {service: disabled} = makeService(async () => { calls++; return response({results: []}); }, 100, {enabled: false});
+  assert.equal((await disabled.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'x'}]}, sender)).code, 'DISABLED');
   assert.equal(calls, 0);
 });
 test('401, 400, 413, 502, server errors, timeouts and offline failures map to safe diagnostics', async () => {
@@ -281,7 +283,7 @@ test('saving options changes revision, restores storage/key and aborts prior rev
   }), 1000);
   const pending = service.handle({type: 'SCORE', revision: 'rev-1', comments: [{id: 'x', text: 'comment'}]}, sender);
   await new Promise(resolve => setTimeout(resolve, 0));
-  const next = {...C.DEFAULTS, aiEnabled: true, apiBase: 'http://localhost:8791'};
+  const next = {...C.DEFAULTS, autoScore: true, apiBase: 'http://localhost:8791'};
   const saved = await service.handle({type: 'SAVE_OPTIONS', config: next, keyAction: 'clear', key: ''},
     {id: extensionId, url: 'chrome-extension://' + extensionId + '/options.html', frameId: 0});
   assert.equal(saved.ok, true);
@@ -291,4 +293,17 @@ test('saving options changes revision, restores storage/key and aborts prior rev
   assert.deepEqual(writes.at(-1), {config: next, revision: 'rev-2', serviceKey: ''});
   assert.equal((await pending).code, 'STALE');
   release?.();
+});
+test('saving a legacy 0.1 config migrates it to the single auto switch', async () => {
+  const {service, values} = makeService(async () => response({results: []}));
+  const legacy = {enabled: true, aiEnabled: true, autoEnabled: true, showScores: false,
+    mode: 'hide', threshold: 0.8, apiBase: 'http://localhost:9000'};
+  const saved = await service.handle({type: 'SAVE_OPTIONS', config: legacy, keyAction: 'keep', key: ''},
+    {id: extensionId, url: 'chrome-extension://' + extensionId + '/options.html', frameId: 0});
+  assert.equal(saved.ok, true);
+  assert.deepEqual(saved.config, {enabled: true, autoScore: true, showScores: false,
+    threshold: 0.8, apiBase: 'http://localhost:9000'});
+  assert.deepEqual(values.config, saved.config);
+  const publicState = await service.handle({type: 'GET_PUBLIC'}, sender);
+  assert.equal(publicState.config.autoScore, true);
 });
