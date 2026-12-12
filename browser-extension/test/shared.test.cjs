@@ -2,12 +2,25 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const C = require('../src/shared.js');
-test('defaults require explicit opt-in and action; auto processing is off', () => {
-  assert.equal(C.DEFAULTS.aiEnabled, false);
-  assert.equal(C.DEFAULTS.autoEnabled, false);
+test('defaults keep automatic scoring off and manual controls on', () => {
+  assert.equal(C.DEFAULTS.enabled, true);
+  assert.equal(C.DEFAULTS.autoScore, false);
   assert.equal(C.DEFAULTS.showScores, true);
-  assert.equal(C.DEFAULTS.mode, 'score');
+  assert.equal(C.DEFAULTS.threshold, 0.9);
   assert.equal(C.autoAction(C.DEFAULTS, 1), null);
+});
+test('legacy two-switch settings migrate to the single auto switch', () => {
+  const legacy = {enabled: true, aiEnabled: true, autoEnabled: true, showScores: true,
+    mode: 'collapse', threshold: 0.8, apiBase: 'http://localhost:9000'};
+  assert.deepEqual(C.normalizeSettings(legacy),
+    {enabled: true, autoScore: true, showScores: true, threshold: 0.8, apiBase: 'http://localhost:9000'});
+  assert.equal(C.normalizeSettings({...legacy, mode: 'hide'}).autoScore, true);
+  assert.equal(C.normalizeSettings({...legacy, mode: 'score'}).autoScore, false);
+  assert.equal(C.normalizeSettings({...legacy, autoEnabled: false}).autoScore, false);
+  assert.equal(C.normalizeSettings({...legacy, aiEnabled: false}).autoScore, false);
+  assert.equal(C.normalizeSettings({...legacy, enabled: false}).autoScore, true);
+  assert.throws(() => C.normalizeSettings({...legacy, mode: 'delete'}), {code: 'INVALID_SETTINGS'});
+  assert.throws(() => C.normalizeSettings({...legacy, threshold: 2}), {code: 'INVALID_SETTINGS'});
 });
 test('loopback URL allowlist rejects canonicalization tricks and non-local origins', () => {
   for (const value of ['http://127.0.0.1:8790', 'http://localhost:1234/', 'http://localhost'])
@@ -20,18 +33,22 @@ test('loopback URL allowlist rejects canonicalization tricks and non-local origi
     'http://127.0.0.1\\@example.com', 'file:///tmp/key', 'http://example.com', null])
     assert.throws(() => C.normalizeBase(value), {code: 'INVALID_URL'}, String(value));
 });
-test('settings exact keys, thresholds, modes and booleans are validated', () => {
+test('settings exact keys, thresholds and booleans are validated', () => {
   assert.deepEqual(C.normalizeSettings({...C.DEFAULTS}), C.DEFAULTS);
   for (const changes of [{threshold: NaN}, {threshold: -1}, {threshold: 1.01},
-    {threshold: '0.9'}, {mode: 'delete'}, {enabled: 1}, {showScores: 'yes'},
-    {showScores: undefined}, {serviceKey: 'secret'}])
-    assert.throws(() => C.normalizeSettings({...C.DEFAULTS, ...changes}));
-  const enabled = {...C.DEFAULTS, aiEnabled: true, autoEnabled: true, mode: 'hide'};
-  assert.equal(C.autoAction(enabled, .9), 'hide');
-  assert.equal(C.autoAction(enabled, .89), null);
-  assert.equal(C.autoAction({...enabled, autoEnabled: false}, 1), null);
-  assert.equal(C.autoAction({...enabled, mode: 'score'}, 1), null);
-  assert.equal(C.autoAction({...enabled, showScores: false}, .95), 'hide');
+    {threshold: '0.9'}, {autoScore: 1}, {enabled: 1}, {showScores: 'yes'},
+    {showScores: undefined}, {mode: 'score'}, {serviceKey: 'secret'}, {aiEnabled: true}])
+    assert.throws(() => C.normalizeSettings({...C.DEFAULTS, ...changes}), {code: 'INVALID_SETTINGS'});
+});
+test('automatic collapse applies only when enabled, on, and at or above the threshold', () => {
+  const auto = {...C.DEFAULTS, autoScore: true, threshold: 0.9};
+  assert.equal(C.autoAction(auto, 0.9), 'collapse');
+  assert.equal(C.autoAction(auto, 1), 'collapse');
+  assert.equal(C.autoAction(auto, 0.89), null);
+  assert.equal(C.autoAction(auto, NaN), null);
+  assert.equal(C.autoAction({...auto, autoScore: false}, 1), null);
+  assert.equal(C.autoAction({...auto, enabled: false}, 1), null);
+  assert.equal(C.autoAction({...auto, showScores: false}, 0.95), 'collapse');
 });
 test('sender and message validation bind to same-extension top-level video pages', () => {
   const id = 'test-extension';
@@ -52,6 +69,11 @@ test('sender and message validation bind to same-extension top-level video pages
     assert.throws(() => C.validateMessage(invalid, 'content'), {code: 'INVALID_MESSAGE'});
   assert.throws(() => C.validateMessage(message, 'options'));
   assert.throws(() => C.validateMessage({type: 'GET_OPTIONS'}, 'content'));
+  const legacy = {enabled: true, aiEnabled: true, autoEnabled: true, showScores: false,
+    mode: 'hide', threshold: 0.8, apiBase: 'http://localhost:9000'};
+  const saved = C.validateMessage({type: 'SAVE_OPTIONS', config: legacy, keyAction: 'keep', key: ''}, 'options');
+  assert.deepEqual(saved.config, {enabled: true, autoScore: true, showScores: false,
+    threshold: 0.8, apiBase: 'http://localhost:9000'});
 });
 test('score mapping uses IDs and rejects missing, duplicate, unknown and invalid values', () => {
   const comments = [{id: 'a', text: '一'}, {id: 'b', text: '二'}];

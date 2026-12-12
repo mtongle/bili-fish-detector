@@ -63,7 +63,7 @@
     })();
     const publicState = () => ({config: {...config}, revision});
     async function score(message, sender) {
-      if (!config.enabled || !config.aiEnabled) C.fail('DISABLED');
+      if (!config.enabled) C.fail('DISABLED');
       if (message.revision !== revision) C.fail('STALE');
       if (!key) C.fail('NO_KEY');
       const tabId = sender.tab.id;
@@ -97,7 +97,7 @@
         let payload;
         try { payload = JSON.parse(raw); } catch { C.fail('API_PROTOCOL'); }
         const results = C.mapResults(payload, message.comments);
-        if (snapshot !== revision || !config.enabled || !config.aiEnabled || controller.signal.aborted) C.fail('STALE');
+        if (snapshot !== revision || !config.enabled || controller.signal.aborted) C.fail('STALE');
         return {ok: true, revision, results};
       } catch (error) {
         // Fetch rejection or a timed-out read may leave a network operation pending.

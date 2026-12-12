@@ -20,7 +20,7 @@
         if (message.type === 'CANCEL_SCORE') { try { active?.abort(); } catch {} return {ok: true}; }
         if (message.type === 'SCORE') {
           const validated = C.validateMessage(message, 'content');
-          if (!state.config.enabled || !state.config.aiEnabled) C.fail('DISABLED');
+          if (!state.config.enabled) C.fail('DISABLED');
           if (validated.revision !== state.revision) C.fail('STALE');
           if (!state.serviceKey) C.fail('NO_KEY');
           if (active) C.fail('BUSY');
@@ -33,7 +33,7 @@
               return () => { if (active === token) active = null; };
             }
           });
-          if (expected !== state.revision || !state.config.enabled || !state.config.aiEnabled) C.fail('STALE');
+          if (expected !== state.revision || !state.config.enabled) C.fail('STALE');
           return {ok: true, revision: state.revision, results};
         }
         C.fail('INVALID_MESSAGE');

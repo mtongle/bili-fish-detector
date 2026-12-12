@@ -29,7 +29,7 @@
     } catch { stop(); } finally { checking = false; }
   }
   const heartbeat = setInterval(check, 1500);
-  window.addEventListener('pagehide', () => { controller.restoreAll(true); });
+  window.addEventListener('pagehide', () => { controller.restoreAll(true, false); });
   window.addEventListener('pageshow', () => { void check(); });
   void check();
 })();

@@ -109,103 +109,132 @@ function addFixture(page) {
     rootShadow.append(thread); document.body.append(root);
   });
 }
+async function waitFor(predicate, timeout = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (await predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw new Error('waitFor timeout');
+}
 async function main({evidenceDir} = {}) {
   build();
   assert.ok(fs.existsSync(artifact), 'built artifact missing');
   const api = await startApi();
   const browser = await chromium.launch({headless: true});
   try {
-  const context = await browser.newContext({ignoreHTTPSErrors: true});
-  const page = await context.newPage();
-  const cdp = await context.newCDPSession(page);
-  await cdp.send('Page.enable');
-  await cdp.send('Runtime.enable');
-  await cdp.send('Runtime.addBinding', {name: '__biliFishGmRequest'});
-  let userscriptContext = null;
-  cdp.on('Runtime.exceptionThrown', event => {
-    const details = event.exceptionDetails || {};
-    console.error('[harness] exception ' + JSON.stringify({text: details.text, line: details.lineNumber, url: details.url,
-      description: details.exception && details.exception.description}));
-  });
-  cdp.on('Runtime.executionContextCreated', event => {
-    if (event.context.name === WORLD) userscriptContext = event.context.id;
-  });
-  cdp.on('Runtime.bindingCalled', async event => {
-    if (event.name !== '__biliFishGmRequest') return;
-    const request = JSON.parse(event.payload);
-    const response = await nodeRequest(request);
-    const expression = 'window.__biliFishGmDispatch(' + JSON.stringify(request.id) + ',' + JSON.stringify(response) + ')';
-    await cdp.send('Runtime.evaluate', {expression, contextId: event.executionContextId});
-  });
-  const bundle = fs.readFileSync(artifact, 'utf8');
-  const source = shimSource(api.port) + '\n' + bundle;
-  await cdp.send('Page.addScriptToEvaluateOnNewDocument', {source, worldName: WORLD});
-  await page.route('https://www.bilibili.com/video/BV1GJ411x7h7/**', route => route.fulfill({status: 200,
-    contentType: 'text/html', body: '<!doctype html><html><body><div id="unrelated">account and danmaku fixture</div></body></html>'}));
-  await page.goto('https://www.bilibili.com/video/BV1GJ411x7h7/');
-  for (let i = 0; i < 50 && !userscriptContext; i++) await new Promise(resolve => setTimeout(resolve, 100));
-  assert.ok(userscriptContext, 'userscript world was not created');
-  const evalWorld = async expression => {
-    const result = await cdp.send('Runtime.evaluate', {expression, contextId: userscriptContext, awaitPromise: true, returnByValue: true});
-    if (result.exceptionDetails) throw new Error('userscript evaluation failed: ' + result.exceptionDetails.text);
-    return result.result.value;
-  };
-  await addFixture(page);
-  await page.locator('[data-bili-fish-owned="panel"]').first().waitFor({timeout: 15000});
-  await page.locator('[data-bili-fish-owned="comment-controls"]').nth(1).waitFor({timeout: 15000});
-  assert.equal(await page.locator('[data-bili-fish-owned="comment-controls"]').count(), 2);
-  assert.equal(api.requests.length, 0, 'no request before explicit opt-in');
-  // Settings UI is a closed shadow root in the userscript world; open it via the visible panel button.
-  await page.locator('[data-bili-fish-owned="panel"] [data-action="options"]').click();
-  await new Promise(resolve => setTimeout(resolve, 200));
-  const hook = await evalWorld('Boolean(window.__biliFishTest && window.__biliFishTest.settings)');
-  assert.equal(hook, true, 'test hook must be exposed in the isolated world');
-  await evalWorld(`(() => {
-    const {fields} = window.__biliFishTest.settings;
-    fields.aiEnabled.checked = true;
-    fields.showScores.checked = true;
-    fields.apiBase.value = 'http://127.0.0.1:' + window.__HARNESS_API_PORT;
-    fields.serviceKey.value = 'harness-key';
-    fields.enabled.form.dispatchEvent(new Event('submit', {cancelable: true}));
-  })()`);
-  const savedConfig = await evalWorld('JSON.stringify(window.__biliFishTest.getState().config)');
-  assert.equal(JSON.parse(savedConfig).aiEnabled, true);
-  assert.equal(await evalWorld('window.__biliFishTest.getState().serviceKey'), 'harness-key');
-  await page.waitForFunction(() => document.querySelector('[data-bili-fish-owned="panel"]')?.shadowRoot?.querySelector('[role=status]')?.textContent.includes('设置已更新'), null, {timeout: 8000});
-  assert.equal((await page.evaluate(() => document.documentElement.outerHTML)).includes('harness-key'), false);
-  assert.equal((await page.locator('body').innerText()).includes('harness-key'), false);
-  await page.locator('[data-bili-fish-owned="panel"] [data-action="score"]').click();
-  await page.waitForFunction(() => document.querySelector('[data-bili-fish-owned="panel"]')?.shadowRoot?.querySelector('[role=status]')?.textContent.includes('评分完成'), null, {timeout: 15000});
-  assert.equal(api.requests.length, 1);
-  assert.equal(api.requests[0].key, 'harness-key');
-  assert.equal(api.requests[0].comments.length, 2);
-  assert.equal(await page.locator('[data-bili-fish-owned="comment-controls"] [data-role="score"]').filter({hasText: '模型估计 0.930'}).count(), 2);
-  // Display toggle off: scores hidden, no new request, existing manual controls intact.
-  await page.locator('[data-bili-fish-owned="panel"] [data-action="options"]').click();
-  await evalWorld(`(() => {
-    const {fields} = window.__biliFishTest.settings;
-    fields.showScores.checked = false;
-    fields.enabled.form.dispatchEvent(new Event('submit', {cancelable: true}));
-  })()`);
-  await page.waitForFunction(() => !document.querySelector('[data-bili-fish-owned="comment-controls"] [data-role="score"]')?.textContent, null, {timeout: 8000});
-  assert.equal(api.requests.length, 1, 'settings change must not re-send comments');
-  assert.equal(await page.locator('[data-bili-fish-owned="comment-controls"] [data-action="collapse"]').count(), 2);
-  await page.locator('[data-bili-fish-owned="comment-controls"] [data-action="hide"]').first().click();
-  await page.locator('[data-bili-fish-owned="panel"] [data-action="restore-all"]').click();
-  assert.equal(await page.locator('#unrelated').innerText(), 'account and danmaku fixture');
-  let evidence = null;
-  if (evidenceDir) {
-    fs.mkdirSync(evidenceDir, {recursive: true});
-    const shot = path.join(evidenceDir, 'userscript-harness.png');
-    await page.screenshot({path: shot, fullPage: false});
-    evidence = shot;
-  }
-  const summary = {passed: true, browser: chromium.name(), executable: chromium.executablePath(),
-    manager: 'GM API compatibility shim in an isolated world (not a real Tampermonkey install)',
-    artifact, api: 'local HTTP protocol mock; no model scoring', userscriptWorld: WORLD,
-    apiRequests: api.requests.length, discoveredSyntheticComments: 2, settingsPanel: true,
-    scoreDisplayToggle: true, secretAbsentFromPage: true, evidence};
-  console.log(JSON.stringify(summary, null, 2));
+    const context = await browser.newContext({ignoreHTTPSErrors: true});
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Runtime.addBinding', {name: '__biliFishGmRequest'});
+    let userscriptContext = null;
+    cdp.on('Runtime.exceptionThrown', event => {
+      const details = event.exceptionDetails || {};
+      console.error('[harness] exception ' + JSON.stringify({text: details.text, line: details.lineNumber, url: details.url,
+        description: details.exception && details.exception.description}));
+    });
+    cdp.on('Runtime.executionContextCreated', event => {
+      if (event.context.name === WORLD) userscriptContext = event.context.id;
+    });
+    cdp.on('Runtime.bindingCalled', async event => {
+      if (event.name !== '__biliFishGmRequest') return;
+      const request = JSON.parse(event.payload);
+      const response = await nodeRequest(request);
+      const expression = 'window.__biliFishGmDispatch(' + JSON.stringify(request.id) + ',' + JSON.stringify(response) + ')';
+      await cdp.send('Runtime.evaluate', {expression, contextId: event.executionContextId});
+    });
+    const bundle = fs.readFileSync(artifact, 'utf8');
+    const source = shimSource(api.port) + '\n' + bundle;
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {source, worldName: WORLD});
+    await page.route('https://www.bilibili.com/video/BV1GJ411x7h7/**', route => route.fulfill({status: 200,
+      contentType: 'text/html', body: '<!doctype html><html><body><div id="unrelated">account and danmaku fixture</div></body></html>'}));
+    await page.goto('https://www.bilibili.com/video/BV1GJ411x7h7/');
+    for (let i = 0; i < 50 && !userscriptContext; i++) await new Promise(resolve => setTimeout(resolve, 100));
+    assert.ok(userscriptContext, 'userscript world was not created');
+    const evalWorld = async expression => {
+      const result = await cdp.send('Runtime.evaluate', {expression, contextId: userscriptContext, awaitPromise: true, returnByValue: true});
+      if (result.exceptionDetails) throw new Error('userscript evaluation failed: ' + result.exceptionDetails.text);
+      return result.result.value;
+    };
+    await addFixture(page);
+    await page.locator('[data-bili-fish-owned="comment-controls"]').first().waitFor({timeout: 15000});
+    assert.equal(await page.locator('[data-bili-fish-owned="panel"]').count(), 0, 'no persistent floating panel');
+    assert.equal(await page.locator('[data-bili-fish-owned="comment-controls"]').count(), 2);
+    assert.equal(api.requests.length, 0, 'no request before explicit opt-in');
+    await evalWorld('window.__biliFishMenu.fn()');
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const hook = await evalWorld('Boolean(window.__biliFishTest && window.__biliFishTest.settings)');
+    assert.equal(hook, true, 'test hook must be exposed in the isolated world');
+    await evalWorld(`(() => {
+      const {fields} = window.__biliFishTest.settings;
+      fields.autoScore.checked = true;
+      fields.threshold.value = '0.9';
+      fields.apiBase.value = 'http://127.0.0.1:' + window.__HARNESS_API_PORT;
+      fields.serviceKey.value = 'harness-key';
+      fields.enabled.form.dispatchEvent(new Event('submit', {cancelable: true}));
+    })()`);
+    const savedConfig = JSON.parse(await evalWorld('JSON.stringify(window.__biliFishTest.getState().config)'));
+    assert.equal(savedConfig.autoScore, true);
+    assert.equal(await evalWorld('window.__biliFishTest.getState().serviceKey'), 'harness-key');
+    await waitFor(() => api.requests.length === 1);
+    assert.equal(api.requests[0].key, 'harness-key');
+    assert.equal(api.requests[0].comments.length, 2);
+    await waitFor(async () => {
+      const records = JSON.parse(await evalWorld('JSON.stringify(window.__biliFishTest.controller.inspect().records.map(r => ({score: r.score, action: r.action})))'));
+      return records.length === 2 && records.every(record => record.score === 0.93 && record.action === 'collapse');
+    });
+    assert.equal((await page.evaluate(() => document.documentElement.outerHTML)).includes('harness-key'), false);
+    assert.equal((await page.locator('body').innerText()).includes('harness-key'), false);
+    // A second root with new comments is scored automatically exactly once.
+    await addFixture(page);
+    await waitFor(() => api.requests.length === 2);
+    assert.equal(api.requests[1].comments.length, 2);
+    await waitFor(async () => {
+      const records = JSON.parse(await evalWorld('JSON.stringify(window.__biliFishTest.controller.inspect().records.map(r => r.score))'));
+      return records.length === 4 && records.every(score => score === 0.93);
+    });
+    await new Promise(resolve => setTimeout(resolve, 800));
+    assert.equal(api.requests.length, 2, 'same comments are never re-requested');
+    // Turning automatic mode off restores the automatic collapses and stops new requests.
+    await evalWorld('window.__biliFishMenu.fn()');
+    await new Promise(resolve => setTimeout(resolve, 150));
+    await evalWorld(`(() => {
+      const {fields} = window.__biliFishTest.settings;
+      fields.autoScore.checked = false;
+      fields.enabled.form.dispatchEvent(new Event('submit', {cancelable: true}));
+    })()`);
+    await waitFor(async () => {
+      const records = JSON.parse(await evalWorld('JSON.stringify(window.__biliFishTest.controller.inspect().records.map(r => ({score: r.score, action: r.action})))'));
+      return records.every(record => record.score === null && record.action === null);
+    });
+    const beforeManual = api.requests.length;
+    await addFixture(page);
+    await new Promise(resolve => setTimeout(resolve, 800));
+    assert.equal(api.requests.length, beforeManual, 'automatic mode off must not request');
+    // Manual per-comment scoring still works and never auto-collapses by itself.
+    await page.locator('[data-bili-fish-owned="comment-controls"] [data-action="score"]').first().click();
+    await waitFor(() => api.requests.length === beforeManual + 1);
+    await waitFor(async () => {
+      const records = JSON.parse(await evalWorld('JSON.stringify(window.__biliFishTest.controller.inspect().records.map(r => ({score: r.score, action: r.action})))'));
+      return records.some(record => record.score === 0.93 && record.action === null);
+    });
+    assert.equal((await page.locator('body').innerText()).includes('harness-key'), false);
+    let evidence = null;
+    if (evidenceDir) {
+      fs.mkdirSync(evidenceDir, {recursive: true});
+      const shot = path.join(evidenceDir, 'userscript-harness.png');
+      await page.screenshot({path: shot, fullPage: false});
+      evidence = shot;
+    }
+    const summary = {passed: true, browser: chromium.name(), executable: chromium.executablePath(),
+      manager: 'GM API compatibility shim in an isolated world (not a real Tampermonkey install)',
+      artifact, api: 'local HTTP protocol mock; no model scoring', userscriptWorld: WORLD,
+      apiRequests: api.requests.length, discoveredSyntheticComments: 4, noPersistentPanel: true,
+      automaticScoring: true, mutationObserverNewComment: true, deduplication: true,
+      autoOffRestores: true, manualPerCommentScore: true, secretAbsentFromPage: true, evidence};
+    console.log(JSON.stringify(summary, null, 2));
   } finally {
     await browser.close().catch(() => {});
     api.server.close();

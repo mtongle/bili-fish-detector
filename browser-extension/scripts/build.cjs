@@ -8,6 +8,8 @@ const dist = path.join(root, 'dist');
 const unpacked = path.join(dist, 'unpacked');
 const manifest = JSON.parse(fs.readFileSync(path.join(source, 'manifest.json'), 'utf8'));
 if (manifest.manifest_version !== 3 || JSON.stringify(manifest.permissions) !== '["storage"]') throw new Error('manifest version or permissions mismatch');
+if (!manifest.action || manifest.action.default_title !== '本地评论助手：设置与隐私') throw new Error('toolbar action entry missing');
+if (!manifest.options_ui || manifest.options_ui.page !== 'options.html') throw new Error('options page entry missing');
 if (JSON.stringify(manifest.host_permissions) !== '["http://127.0.0.1/*","http://localhost/*"]') throw new Error('host permission allowlist mismatch');
 for (const match of manifest.content_scripts.flatMap(item => item.matches)) if (match !== 'https://www.bilibili.com/video/*') throw new Error('unexpected content match: ' + match);
 fs.rmSync(unpacked, {recursive: true, force: true});
