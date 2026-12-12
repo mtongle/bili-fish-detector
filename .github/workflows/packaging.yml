@@ -1,0 +1,236 @@
+name: Packaging build and smoke
+
+on:
+  pull_request:
+  push:
+    branches:
+      - mtongle/fish-packaging
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-contract-smoke:
+    name: Integrated API and default source launcher
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install source test dependencies in ignored workspace venv
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r packaging/requirements-source.txt
+      - name: Run reviewed API and launcher unit suites
+        run: |
+          PYTHONPATH=launcher .venv/bin/python -m unittest discover -s server/tests -v
+          PYTHONPATH=launcher .venv/bin/python -m unittest discover -s launcher/tests -v
+      - name: Run source launcher without API or resource overrides
+        run: .venv/bin/python packaging/source_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-launcher-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          path: build/source-smoke-evidence.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  native-launcher-smoke:
+    name: Frozen launcher smoke (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+          - name: macos-arm64
+            os: macos-15
+          - name: macos-x64
+            os: macos-15-intel
+          - name: linux-x64
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout packaging source commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install native build dependencies
+        run: python -m pip install -r packaging/requirements-native.txt
+      - name: Verify ONNX Runtime CPU provider
+        run: |
+          python - <<'PY'
+          import onnxruntime as ort
+          providers = ort.get_available_providers()
+          print(f"onnxruntime={ort.__version__}")
+          print(f"available_providers={providers}")
+          if "CPUExecutionProvider" not in providers:
+              raise SystemExit("CPUExecutionProvider is unavailable")
+          PY
+      - name: Build pinned one-folder launcher from integrated source
+        run: python packaging/native/build.py
+      - name: Run frozen launcher lifecycle smoke
+        run: |
+          bundle="$(find dist -maxdepth 1 -type d -name 'fish-detector-*' -print -quit)"
+          test -n "$bundle"
+          python packaging/native/smoke.py "$bundle"
+          archive="$(find dist -maxdepth 1 -type f \( -name 'fish-detector-*.zip' -o -name 'fish-detector-*.tar.gz' \) -print -quit)"
+          test -n "$archive"
+          python packaging/native/verify_archive.py "$archive" --source-sha "${{ github.event.pull_request.head.sha || github.sha }}"
+          {
+            printf 'Packaging source SHA: '; cat "$bundle/SOURCE_SHA"
+            printf '\nBase/API/launcher pins: '; cat "$bundle/BASE_SOURCE_SHA" "$bundle/API_SOURCE_SHA" "$bundle/LAUNCHER_SOURCE_SHA" | tr '\n' ' '; printf '\n'
+            printf 'Launcher runtime SHA: '; cat "$bundle/LAUNCHER_RUNTIME_SOURCE_SHA"
+            printf 'SHA256SUMS: %s/SHA256SUMS\n' "$bundle"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload validated one-folder bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: fish-detector-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.name }}
+          path: |
+            dist/fish-detector-*.zip
+            dist/fish-detector-*.tar.gz
+            dist/fish-detector-*.sha256
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
+  docker-provider-contract-smoke:
+    name: Docker API and launcher smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout packaging source commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run direct API Compose provider contract smoke from integrated source
+        run: python packaging/internal/docker_smoke.py
+      - name: Run root Compose launcher lifecycle smoke from integrated source
+        run: python packaging/internal/docker_launcher_smoke.py
+      - name: Upload Docker launcher diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-launcher-diagnostics-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            docker-launcher-diagnostics.txt
+            docker-api-diagnostics.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+  web-clients:
+    name: Chrome extension and userscript
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout packaging source commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install, test, and build the Chrome extension
+        working-directory: browser-extension
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Install Chromium for the extension smoke
+        working-directory: browser-extension
+        run: npx playwright install --with-deps chromium
+      - name: Load the extension in an isolated Chromium profile
+        working-directory: browser-extension
+        run: npm run smoke
+      - name: Install, test, and build the Tampermonkey userscript
+        working-directory: userscript
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Install Chromium for the userscript harness
+        working-directory: userscript
+        run: npx playwright install --with-deps chromium
+      - name: Run the userscript in an isolated browser with GM shims
+        working-directory: userscript
+        run: npm run harness
+      - name: Verify plugin artifacts carry metadata and license notices
+        run: |
+          python3 - <<'PY'
+          import json, re, zipfile
+          from pathlib import Path
+          ext = Path("browser-extension/dist/bili-fish-browser-extension.zip")
+          us = Path("userscript/dist")
+          user_js = next(us.glob("*.user.js"))
+          user_zip = next(us.glob("bili-fish-userscript-*.zip"))
+          with zipfile.ZipFile(ext) as z:
+              names = set(z.namelist())
+              assert {"manifest.json", "LICENSE", "THIRD_PARTY_NOTICES.md"} <= names, names
+              manifest = json.loads(z.read("manifest.json"))
+              assert manifest["manifest_version"] == 3
+              assert manifest["version"] == "0.1.0"
+              assert manifest["host_permissions"] == ["http://127.0.0.1/*", "http://localhost/*"]
+          header = user_js.read_text(encoding="utf-8").split("// ==/UserScript==")[0]
+          for pattern in (r"// @version\s+0\.1\.0", r"// @match\s+https://www\.bilibili\.com/video/\*",
+                          r"// @grant\s+GM_xmlhttpRequest", r"// @connect\s+127\.0\.0\.1",
+                          r"// @connect\s+localhost", r"// @license\s+MIT"):
+              assert re.search(pattern, header), pattern
+          with zipfile.ZipFile(user_zip) as z:
+              assert {"LICENSE", "THIRD_PARTY_NOTICES.md", user_js.name} <= set(z.namelist())
+          print("plugin artifacts verified")
+          PY
+      - name: Record plugin hashes
+        run: |
+          shasum -a 256 browser-extension/dist/*.zip userscript/dist/*.user.js userscript/dist/*.zip \
+            >> "$GITHUB_STEP_SUMMARY"
+      - name: Stage plugin artifacts for upload
+        run: |
+          mkdir -p artifacts/web
+          cp browser-extension/dist/*.zip artifacts/web/
+          cp userscript/dist/*.user.js userscript/dist/*.zip artifacts/web/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-clients-${{ github.event.pull_request.head.sha || github.sha }}
+          path: artifacts/web/*
+          if-no-files-found: error
+          retention-days: 30
+
+  windows-checksum-cross-platform:
+    name: Verify Windows archive checksums on Linux
+    needs: native-launcher-smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout unified packaging source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - name: Test archive checksum and safe link verification
+        env:
+          PYTHONPATH: packaging/native
+        run: python -m unittest discover -s packaging/native/tests -v
+      - uses: actions/download-artifact@v4
+        with:
+          name: fish-detector-${{ github.event.pull_request.head.sha || github.sha }}-windows-x64
+          path: windows-artifact
+      - name: Verify outer and inner Windows checksums cross-platform
+        run: |
+          archive="$(find windows-artifact -maxdepth 1 -type f -name 'fish-detector-*.zip' -print -quit)"
+          test -n "$archive"
+          python packaging/native/verify_archive.py "$archive" --source-sha "${{ github.event.pull_request.head.sha || github.sha }}"

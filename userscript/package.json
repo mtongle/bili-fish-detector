@@ -1,0 +1,15 @@
+{
+  "name": "bili-fish-userscript",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tampermonkey/compatible userscript for local Bilibili comment assistance",
+  "scripts": {
+    "test": "node --unhandled-rejections=strict --test test/*.test.cjs",
+    "build": "node scripts/build.cjs",
+    "harness": "node scripts/browser-harness.cjs"
+  },
+  "devDependencies": {
+    "jsdom": "31.2.0",
+    "playwright": "1.66.0"
+  }
+}

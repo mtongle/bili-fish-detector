@@ -1,0 +1,52 @@
+services:
+  mock-ollama:
+    build:
+      context: ../..
+      dockerfile: packaging/internal/Dockerfile.mock
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/api/tags', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  fish-detector:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        FISH_SOURCE_SHA: ${FISH_SOURCE_SHA:-ci-smoke}
+    image: fish-detector-launcher-smoke:local
+    restart: "no"
+    ports:
+      - "127.0.0.1:${FISH_SMOKE_PORT:-18791}:8790"
+    environment:
+      FISH_DATA_DIR: /data
+      FISH_CONFIG: /data/config.json
+      FISH_RESOURCE_ROOT: /app
+      FISH_MODEL_PATH: /app/model/semantic_lgb.json
+      FISH_HOST: 0.0.0.0
+      FISH_PORT: 8790
+      FISH_EMBEDDING_PROVIDER: ollama
+      FISH_EMB_PROVIDER: openai
+      FISH_API_BASE: http://mock-ollama:3000/v1
+      FISH_OLLAMA_BASE: http://mock-ollama:3000
+      FISH_EMB_MODEL: embeddinggemma-2:latest
+      FISH_EMB_KEY: ""
+    volumes:
+      - fish-data:/data
+      - fish-models:/models
+    user: "10001:10001"
+    init: true
+    depends_on:
+      mock-ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8790/health', timeout=3)"]
+      interval: 10s
+      timeout: 4s
+      start_period: 25s
+      retries: 6
+
+volumes:
+  fish-data:
+  fish-models:

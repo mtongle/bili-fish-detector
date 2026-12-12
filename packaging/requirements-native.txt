@@ -1,0 +1,2 @@
+-r requirements-smoke.txt
+-r requirements-runtime.txt

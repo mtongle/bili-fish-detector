@@ -1,0 +1,29 @@
+services:
+  mock-embedding:
+    build:
+      context: ../..
+      dockerfile: packaging/internal/Dockerfile.mock
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  fish-server:
+    build:
+      context: ../..
+      dockerfile: packaging/internal/Dockerfile
+    environment:
+      FISH_API_KEY: internal-docker-api-key
+      FISH_CONFIG: /app/server/config.example.json
+      FISH_EMB_PROVIDER: ollama
+      FISH_EMB_KEY: ""
+      FISH_EMB_MODEL: embeddinggemma-2:latest
+      FISH_API_BASE: http://mock-embedding:3000/v1
+      FISH_HOST: 0.0.0.0
+      FISH_PORT: 8790
+    ports:
+      - "127.0.0.1:18790:8790"
+    depends_on:
+      mock-embedding:
+        condition: service_healthy

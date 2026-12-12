@@ -1,0 +1,37 @@
+{
+  "pid": 30112,
+  "command": [
+    "/Users/tongle/orca/workspaces/bili-fish-detector/fish-launcher-runtime/.venv/bin/python",
+    "-m",
+    "fish_launcher",
+    "start"
+  ],
+  "stdin": "DEVNULL (isatty=false)",
+  "data_dir": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-first-run-gui-data-lg4yi993",
+  "initial_data_entries": [],
+  "provider_env_present": false,
+  "api_key_env_present": false,
+  "embedding_key_env_present": false,
+  "evidence_dir": "/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-first-run-gui-evidence-w7ow23ia",
+  "launcher_version": "0.1.1",
+  "launcher_sha": "0a8a378d181c6af59e1b7899130060ffc32cc799",
+  "window_title": "Fish Detector Setup",
+  "window_id": 15776,
+  "window_size": [
+    514,
+    411
+  ],
+  "screenshot": "first-run-gui-macos.png",
+  "actual_gui_rendered": true,
+  "save_and_start_flow_tested": false,
+  "native_bundle_double_click_tested": false,
+  "observed_outcome": "Window closed; stderr reported first_run_gui cancellation; no API or sidecar was started.",
+  "stderr": "fish-detector [first_run_gui]: First-run setup was cancelled.\nhint: Run fish-detector start again to configure a provider.\nlog: /private/var/folders/3f/3m8894dx6z3b0lt4173m9s_h0000gn/T/fish-first-run-gui-data-lg4yi993/logs/launcher.log\n",
+  "config_created": false,
+  "api_key_created": false,
+  "embedding_key_created": false,
+  "api_pid_record_created": false,
+  "sidecar_pid_record_created": false,
+  "gui_pid_remaining": false,
+  "temporary_data_dir_removed": true
+}

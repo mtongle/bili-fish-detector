@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fish-detector"
+version = "2.0.0"
+description = "Local launcher and HTTP scoring service for fish-detector"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "certifi>=2025.1.31"]
+
+[project.optional-dependencies]
+embedded = ["onnxruntime>=1.20", "tokenizers>=0.20"]
+
+[project.scripts]
+fish-detector = "fish_launcher.cli:main"
+
+[tool.setuptools]
+packages = ["fish_launcher", "fish_embedded"]
+package-dir = { fish_launcher = "launcher/fish_launcher", fish_embedded = "embedded/fish_embedded" }
+include-package-data = true
+
+[tool.setuptools.package-data]
+fish_embedded = ["assets/*.json"]

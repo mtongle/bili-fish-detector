@@ -1,0 +1,177 @@
+name: Release v0.1
+
+on:
+  push:
+    tags:
+      - "v0.1"
+      - "v0.1.*"
+  workflow_dispatch:
+    inputs:
+      include_plugins:
+        description: Include the Chrome extension and Tampermonkey userscript
+        type: boolean
+        default: true
+      draft:
+        description: Create the GitHub release as a draft
+        type: boolean
+        default: true
+      tag:
+        description: Existing tag to attach when run manually
+        type: string
+        default: v0.1
+
+permissions:
+  contents: write
+
+jobs:
+  native:
+    name: Native archive (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+          - name: macos-arm64
+            os: macos-15
+          - name: macos-x64
+            os: macos-15-intel
+          - name: linux-x64
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install native build dependencies
+        run: python -m pip install -r packaging/requirements-native.txt
+      - name: Build pinned one-folder launcher from integrated source
+        run: python packaging/native/build.py
+      - name: Run frozen launcher lifecycle smoke
+        run: |
+          bundle="$(find dist -maxdepth 1 -type d -name 'fish-detector-*' -print -quit)"
+          test -n "$bundle"
+          python packaging/native/smoke.py "$bundle"
+          archive="$(find dist -maxdepth 1 -type f \( -name 'fish-detector-*.zip' -o -name 'fish-detector-*.tar.gz' \) -print -quit)"
+          test -n "$archive"
+          python packaging/native/verify_archive.py "$archive" --source-sha "$GITHUB_SHA"
+      - name: Upload native archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ github.sha }}-${{ matrix.name }}
+          path: |
+            dist/fish-detector-*.zip
+            dist/fish-detector-*.tar.gz
+            dist/fish-detector-*.sha256
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
+  web:
+    name: Chrome extension and userscript
+    if: github.event_name != 'workflow_dispatch' || inputs.include_plugins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install, test, and build the Chrome extension
+        working-directory: browser-extension
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Install Chromium for the extension smoke
+        working-directory: browser-extension
+        run: npx playwright install --with-deps chromium
+      - name: Load the extension in an isolated Chromium profile
+        working-directory: browser-extension
+        run: npm run smoke
+      - name: Install, test, and build the Tampermonkey userscript
+        working-directory: userscript
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Install Chromium for the userscript harness
+        working-directory: userscript
+        run: npx playwright install --with-deps chromium
+      - name: Run the userscript in an isolated browser with GM shims
+        working-directory: userscript
+        run: npm run harness
+      - name: Stage plugin artifacts for upload
+        run: |
+          mkdir -p artifacts/web
+          cp browser-extension/dist/*.zip artifacts/web/
+          cp userscript/dist/*.user.js userscript/dist/*.zip artifacts/web/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-clients-${{ github.sha }}
+          path: artifacts/web/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Assemble and publish release assets
+    needs: [native, web]
+    if: always() && needs.native.result == 'success' && (needs.web.result == 'success' || needs.web.result == 'skipped')
+    runs-on: ubuntu-latest
+    env:
+      INCLUDE_PLUGINS: ${{ github.event_name != 'workflow_dispatch' || inputs.include_plugins }}
+      DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download every native artifact
+        uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: artifacts/native
+      - name: Download plugin artifacts
+        if: env.INCLUDE_PLUGINS == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: web-clients-*
+          merge-multiple: true
+          path: artifacts/web
+      - name: Build the source archive for the tagged commit
+        run: |
+          sha="$(git rev-parse HEAD)"
+          git archive --format=tar.gz --prefix="fish-detector-$sha/" \
+            -o "artifacts/fish-detector-$sha-source.tar.gz" HEAD
+      - name: Assemble and verify the release set
+        run: |
+          sha="$(git rev-parse HEAD)"
+          args=(--source-sha "$sha" --native-dir artifacts/native --out release
+                --source-archive "artifacts/fish-detector-$sha-source.tar.gz")
+          if [ "$INCLUDE_PLUGINS" = "true" ]; then
+            args+=(--extension-zip artifacts/web/bili-fish-browser-extension.zip
+                   --userscript artifacts/web/bili-fish-detector.user.js
+                   --userscript-zip artifacts/web/bili-fish-userscript-0.1.0.zip)
+          else
+            args+=(--without-plugins)
+          fi
+          python packaging/release/assemble.py "${args[@]}"
+      - name: Verify the top-level checksum file
+        run: cd release && sha256sum -c SHA256SUMS
+      - name: Create the GitHub release
+        run: |
+          args=("$TAG" --title "fish-detector $TAG" --notes-file RELEASE_NOTES.md --target "$(git rev-parse HEAD)")
+          if [ "$DRAFT" = "true" ]; then args+=(--draft); fi
+          gh release create "${args[@]}" release/*

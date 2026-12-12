@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "本地评论助手 · B站视频",
+  "version": "0.1.0",
+  "description": "手动折叠、隐藏和恢复视频评论；可主动请求本机服务显示模型估计。默认不上传评论。",
+  "minimum_chrome_version": "120",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "background": {"service_worker": "background.js"},
+  "action": {"default_title": "本地评论助手：设置与隐私"},
+  "options_ui": {"page": "options.html", "open_in_tab": true},
+  "content_scripts": [{
+    "matches": ["https://www.bilibili.com/video/*"],
+    "js": ["shared.js", "selectors.js", "controller.js", "content.js"],
+    "run_at": "document_idle",
+    "all_frames": false
+  }],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none';"
+  }
+}

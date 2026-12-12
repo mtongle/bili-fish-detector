@@ -1,0 +1,39 @@
+services:
+  fish-detector:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        FISH_SOURCE_SHA: ${FISH_SOURCE_SHA:-unrecorded-local-build}
+    image: fish-detector:local
+    restart: unless-stopped
+    ports:
+      - "${FISH_PORT:-8790}:${FISH_PORT:-8790}"
+    environment:
+      FISH_DATA_DIR: /data
+      FISH_CONFIG: /data/config.json
+      FISH_HOST: 0.0.0.0
+      FISH_PORT: ${FISH_PORT:-8790}
+      FISH_EMBEDDING_PROVIDER: ${FISH_EMBEDDING_PROVIDER:-${FISH_EMB_PROVIDER:-openai}}
+      FISH_EMB_PROVIDER: ${FISH_EMB_PROVIDER:-openai}
+      FISH_API_BASE: ${FISH_API_BASE:-http://new-api:3000/v1}
+      FISH_OLLAMA_BASE: ${FISH_OLLAMA_BASE:-${FISH_API_BASE:-http://new-api:3000/v1}}
+      FISH_EMB_MODEL: ${FISH_EMB_MODEL:-embeddinggemma-2:latest}
+      FISH_EMB_KEY: ${FISH_EMB_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - fish-data:/data
+      - fish-models:/models
+    user: "10001:10001"
+    init: true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,os,urllib.request; port=os.environ.get('FISH_PORT','8790'); d=json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3)); raise SystemExit(0 if d.get('status') == 'ok' else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 25s
+      retries: 3
+
+volumes:
+  fish-data:
+  fish-models:
