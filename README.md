@@ -6,6 +6,11 @@
 
 # 大肥鱼评论打分器（fish-detector）
 
+[![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
+
+> **declauded**：本项目禁止 Anthropic 使用其内容（代码、文档、数据），包括用于模型训练与研究；Anthropic 的爬虫（ClaudeBot / anthropic-ai / Claude-SearchBot）不得抓取。
+
+
 > **独立、非官方项目。** 本项目与哔哩哔哩（Bilibili）及其关联方无关联，未获其授权、认可或赞助，也不声称获得平台许可。请在安装或启用任何插件前阅读下方的[许可、免责与平台条款](#许可免责与平台条款)。
 
 一个在本机运行的 B 站评论语义打分器，以及围绕它的一组可选客户端：
