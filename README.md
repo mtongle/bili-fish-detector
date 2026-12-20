@@ -185,7 +185,7 @@ fish-detector/
 
 **保证与责任限制。** 本软件按“现状”和“现有”提供，不附带任何明示或默示担保，包括但不限于适销性、特定用途适用性、所有权和不侵权担保。在适用法律允许的最大范围内，作者和贡献者不对因使用或无法使用本软件而产生的任何直接、间接、偶然、特殊、惩罚性或后果性损失承担责任。**本段不排除、也不限制依法不得排除或限制的责任**，例如人身损害、故意或重大过失造成的财产损失，以及消费者依法享有的不可放弃的权利。若你所在司法辖区不允许某些排除或限制，则该部分不适用于你。本段不构成法律意见。
 
-**许可范围。** 本仓库源码采用根目录 [LICENSE](LICENSE) 的 MIT 许可（Copyright (c) 2026 mtongle），允许使用、复制、修改、合并、发布、分发、再许可和/或销售，条件是保留版权声明与许可声明。MIT 不授予商标权，也不覆盖第三方依赖、模型权重、上游服务或平台内容；这些组件另受其自身条款约束，清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。可选下载的 EmbeddingGemma-2 权重受 Gemma Terms of Use 等上游条款约束。分发时请保留 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。
+**许可范围。** 本仓库源码采用根目录 [LICENSE](LICENSE) 的 **MIT + NO CLAUDE 许可（MITNC-1.0）**（Copyright (c) 2026 mtongle）：授予除 Anthropic, PBC 及其关联方之外的任何主体使用、复制、修改、合并、发布、分发、再许可和/或销售的权利，条件是保留版权声明、许可声明与第 2 条 No Claude Exclusion。MITNC 不授予商标权，也不覆盖第三方依赖、模型权重、上游服务或平台内容；这些组件另受其自身条款约束，清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。 可选下载的 EmbeddingGemma-2 权重受 Gemma Terms of Use 等上游条款约束。分发时请保留 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。可选下载的 EmbeddingGemma-2 权重受 Gemma Terms of Use 等上游条款约束。分发时请保留 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。
 
 ## 致谢
 
